@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -618,6 +619,8 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             Modifier
                 .fillMaxWidth()
                 .background(pal.bg.c())
+                // 内容区固定最小 44dp：首页没有返回按钮时高度与二级页保持一致
+                .heightIn(min = 44.dp)
                 .padding(start = 6.dp, end = 16.dp, top = statusBar + 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -642,7 +645,40 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                 color = pal.text.c()
             )
             Text("v" + App.versionName(this@MainActivity), fontSize = 12.sp, color = pal.sub.c())
+            // 外观切换入口：右上角图标，点击在 跟随系统→浅色→深色 间循环
+            // 读 tick 保证任何主题变更后图标即时刷新（即使 dark 值不变）
+            Box(
+                Modifier
+                    .padding(start = 2.dp)
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { cycleTheme() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(themeGlyph(tick.intValue), fontSize = 17.sp, color = pal.text.c())
+            }
         }
+    }
+
+    /** 右上角外观图标：跟随系统 ◐ / 浅色 ☀ / 深色 ☾ */
+    private fun themeGlyph(t: Int): String = when (App.themeMode(this)) {
+        App.THEME_LIGHT -> "☀"
+        App.THEME_DARK -> "☾"
+        else -> "◐"
+    }
+
+    /** 循环切换外观模式并同步配色 */
+    fun cycleTheme() {
+        val next = (App.themeMode(this) + 1) % 3
+        App.setThemeMode(this, next)
+        dark.value = App.darkNow(this)
+        tick.intValue++
+        val tip = when (next) {
+            App.THEME_LIGHT -> "外观：浅色（不受车机日夜间影响）"
+            App.THEME_DARK -> "外观：深色（不受车机日夜间影响）"
+            else -> "外观：跟随系统（当前判为" + (if (App.darkNow(this)) "夜间" else "日间") + "）"
+        }
+        DpadAvcService.toast(tip)
     }
 
     /** 单个页面宿主：滚动位置记忆 + 学习/测试模式的进出设置 */

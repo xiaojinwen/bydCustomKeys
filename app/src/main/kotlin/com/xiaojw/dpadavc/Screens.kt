@@ -78,12 +78,16 @@ fun MainActivity.HomeScreenUi(s: HomeScreen) {
             }
         }
 
-        BuiltinCard()
-        AppearanceCard()
-        KeysCard()
-        CommandCard()
-        ToolsCard()
-        FooterText()
+        // 内置功能卡在 key 块外：参数变化即重组，保住 miuix 开关的过渡动画
+        BuiltinCard(
+            cfg.avcDefault, cfg.midPlay, cfg.acKnob, cfg.acAny, cfg.speakOn, cfg.midKey
+        )
+        key(tick.intValue) {
+            KeysCard()
+            CommandCard()
+            ToolsCard()
+            FooterText()
+        }
     }
 }
 
@@ -100,8 +104,18 @@ private fun MainActivity.accessibilityOn(): Boolean {
     }
 }
 
+// ★ 全部值走参数传入：cfg 是普通 Java 字段（非 Compose 状态），无参卡片会被强跳过；
+//   而整卡包 key(tick) 重建又会销毁 miuix Switch 的内部动画状态（开关没了过渡动效）。
+//   参数变化只触发重组、组件身份保留，刷新和过渡动效两者兼得。
 @Composable
-private fun MainActivity.BuiltinCard() {
+private fun MainActivity.BuiltinCard(
+    avcDefault: Boolean,
+    midPlay: Boolean,
+    acKnob: Boolean,
+    acAny: Boolean,
+    speakOn: Boolean,
+    midKey: Int
+) {
     fun save() {
         KeyConfig.save(this, cfg)
         tick.value++
@@ -111,82 +125,47 @@ private fun MainActivity.BuiltinCard() {
         SwitchRow(
             "360 影像切视角",
             "影像界面里按方向盘上/下循环前视·后视，左/右直切左视·右视；关闭后这两个方向键完全还给系统",
-            cfg.avcDefault
+            avcDefault
         ) { cfg.avcDefault = it; save() }
         AppDivider()
         SwitchRow(
             "中间键改为播放/暂停",
             "方向盘中间键出厂是静音，打开后改为播放/暂停；关闭即恢复静音",
-            cfg.midPlay
+            midPlay
         ) { cfg.midPlay = it; save() }
         AppDivider()
         SwitchRow(
             "空调界面方向键调节",
             "空调界面生效：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档；关闭后方向键完全还给系统",
-            cfg.acKnob
+            acKnob
         ) { cfg.acKnob = it; save() }
         AppDivider()
         SwitchRow(
             "空调模式（全局调节）",
             "打开后不用进空调界面，任何界面按上/下调主驾温度、左/右调风量；360 影像界面里方向键仍切视角",
-            cfg.acAny
+            acAny
         ) { cfg.acAny = it; save() }
         AppDivider()
         SwitchRow(
             "执行后语音播报",
             "调节或切换后用车机语音（小迪 TTS）播报结果：温度、风量、内外循环、空调开关、驾驶模式等",
-            cfg.speakOn
+            speakOn
         ) { cfg.speakOn = it; save() }
         AppDivider()
         NavRow(
-            "中间键：" + Keys.nameOf(cfg.midKey) + "（键值 " + cfg.midKey + "）",
+            "中间键：" + Keys.nameOf(midKey) + "（键值 " + midKey + "）",
             "换了车或这个键不对时，点这里按一下重新学习"
         ) { push(LearnScreen(true)) }
-    }
-}
-
-@Composable
-private fun MainActivity.AppearanceCard() {
-    val mode = App.themeMode(this)
-    AppCard {
-        SectionText("外观")
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            val names = listOf("跟随系统", "浅色", "深色")
-            names.forEachIndexed { i, n ->
-                DpChip(
-                    n, mode == i,
-                    Modifier
-                        .weight(1f)
-                        .then(if (i > 0) Modifier.padding(start = 8.dp) else Modifier)
-                ) {
-                    if (App.themeMode(this@AppearanceCard) != i) {
-                        App.setThemeMode(this@AppearanceCard, i)
-                        dark.value = App.darkNow(this@AppearanceCard)
-                        DpadAvcService.toast("外观：$n")
-                    }
-                }
-            }
+        DpButton(
+            "重置中间键：恢复出厂静音键（113）",
+            false,
+            Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
+        ) {
+            cfg.midKey = 113
+            save()
+            DpadAvcService.toast("中间键已重置为出厂静音键")
         }
-        HintText(appearanceTip(mode), Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
     }
-}
-
-private fun MainActivity.appearanceTip(mode: Int): String {
-    if (mode != App.THEME_SYSTEM) {
-        return "当前固定为" + (if (mode == App.THEME_DARK) "深色" else "浅色") +
-            "，不受车机日夜间切换影响。"
-    }
-    val night = App.darkNow(this)
-    val src = App.nightSource()
-    val sb = StringBuilder()
-    sb.append("跟着车机日夜模式走，车机当前判为「").append(if (night) "夜间" else "日间")
-        .append("」，依据：").append(src).append("。")
-    if (src.startsWith("读不到")) {
-        sb.append("\n这台车没给出日夜信号，切日夜不会跟着变，建议直接选浅色或深色。")
-    } else {
-        sb.append("车机切日夜后本页会自动换色。")
-    }
-    return sb.toString()
 }
 
 @Composable
@@ -1081,7 +1060,7 @@ fun MainActivity.CmdSetListScreenUi(s: CmdSetListScreen) {
     tick.value
     val sets = CmdBook.load(this)
     if (s.sink == null) {
-        DpButton("＋ 新建指令集", true, Modifier.padding(top = 12.dp)) {
+        DpButton("＋ 新建指令集", true, Modifier.padding(top = 12.dp, bottom = 12.dp)) {
             push(SetCmdScreen(null))
         }
     }

@@ -321,10 +321,7 @@ fun SwitchRow(title: String, sub: String, checked: Boolean, onChecked: (Boolean)
                 color = LocalPal.current.sub.c()
             )
         }
-        Switch(checked = checked, onCheckedChange = {
-            android.util.Log.d("DpadAvcDbg", "Switch onCheckedChange: $title -> $it")
-            onChecked(it)
-        })
+        Switch(checked = checked, onCheckedChange = { onChecked(it) })
     }
 }
 
