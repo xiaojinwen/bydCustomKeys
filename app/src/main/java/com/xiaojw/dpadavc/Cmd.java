@@ -1,0 +1,714 @@
+package com.xiaojw.dpadavc;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.provider.Settings;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 指令引擎：车载快捷指令语法。
+ *
+ * 分隔符
+ *   ▶  多指令连接，从左往右依次执行
+ *   @  双指令切换，第一次执行前半段、再执行后半段（等价于【双指令切换】）
+ * 指令集
+ *   指令集:名称 / 集#名称 / 迪P:名称   引用配置界面里定义的命名指令集
+ * 参数
+ *   支持 "名:参数"、"名：参数"、"名 参数" 三种写法，也支持【】包裹
+ */
+public final class Cmd {
+
+    private static final ExecutorService POOL = Executors.newSingleThreadExecutor();
+
+    private Cmd() {
+    }
+
+    // ---------------- 入口 ----------------
+
+    /** 异步执行一条指令串（指令里可能带延迟，不能占用按键回调线程） */
+    public static void run(final Context ctx, final String text) {
+        if (!KeyConfig.filled(text)) {
+            return;
+        }
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    seq(ctx, text, 0);
+                } catch (Throwable t) {
+                    DpadAvcService.logStatic("cmd failed [" + text + "]: " + t);
+                }
+            }
+        });
+    }
+
+    /** 同步执行（指令集内部递归用） */
+    static void seq(Context ctx, String text, int depth) {
+        if (text == null || depth > 5) {
+            return;
+        }
+        String[] parts = text.replace("→", "▶").replace("\r", "").replace("\n", "▶").split("▶");
+        for (String raw : parts) {
+            String p = raw.trim();
+            if (p.length() == 0) {
+                continue;
+            }
+            int at = p.indexOf('@');
+            if (at > 0 && at < p.length() - 1) {
+                String a = p.substring(0, at).trim();
+                String b = p.substring(at + 1).trim();
+                boolean first = toggle(ctx, p);
+                seq(ctx, first ? a : b, depth + 1);
+                continue;
+            }
+            execOne(ctx, p, depth);
+        }
+    }
+
+    /** @ 双指令切换的状态位：true 表示执行前半段 */
+    private static boolean toggle(Context ctx, String key) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("cmdstate", Context.MODE_PRIVATE);
+            boolean first = sp.getBoolean("t" + key.hashCode(), true);
+            sp.edit().putBoolean("t" + key.hashCode(), !first).commit();
+            return first;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    // ---------------- 单条指令 ----------------
+
+    static void execOne(Context ctx, String raw, int depth) {
+        String s = norm(raw);
+        if (s.length() == 0) {
+            return;
+        }
+        DpadAvcService.logStatic("cmd> " + s);
+
+        // 1) 带分隔符：名:参数
+        int c = s.indexOf(':');
+        if (c > 0) {
+            String head = s.substring(0, c).trim();
+            String arg = s.substring(c + 1).trim();
+            if (withArg(ctx, head, arg, depth)) {
+                return;
+            }
+        }
+        // 2) 空格分隔：名 参数
+        int sp = s.indexOf(' ');
+        if (sp > 0) {
+            String head = s.substring(0, sp).trim();
+            String arg = s.substring(sp + 1).trim();
+            if (withArg(ctx, head, arg, depth)) {
+                return;
+            }
+        }
+        // 3) 无参指令
+        if (noArg(ctx, s)) {
+            return;
+        }
+        // 4) 数字尾缀：延迟3 / 风量5 / 温度24
+        String tail = trailingNumber(s);
+        if (tail != null) {
+            String head = s.substring(0, s.length() - tail.length()).trim();
+            if (withArg(ctx, head, tail, depth)) {
+                return;
+            }
+        }
+        // 5) 自由文本型：提示xxx / 语音xxx
+        if (s.length() > 2) {
+            if (s.startsWith("提示") && withArg(ctx, "提示", s.substring(2), depth)) {
+                return;
+            }
+            if (s.startsWith("语音") && withArg(ctx, "语音", s.substring(2), depth)) {
+                return;
+            }
+        }
+        DpadAvcService.logStatic("cmd unknown: " + s);
+        DpadAvcService.toast("未知指令：" + s);
+    }
+
+    /** 归一化：去括号、全角冒号转半角、压缩空白 */
+    static String norm(String s) {
+        if (s == null) {
+            return "";
+        }
+        String r = s.replace("【", "").replace("】", "")
+                .replace("［", "").replace("］", "")
+                .replace("：", ":")
+                .replace("\u3000", " ")
+                .trim();
+        while (r.contains("  ")) {
+            r = r.replace("  ", " ");
+        }
+        return r;
+    }
+
+    private static String trailingNumber(String s) {
+        int i = s.length();
+        while (i > 0 && (Character.isDigit(s.charAt(i - 1)) || s.charAt(i - 1) == '.')) {
+            i--;
+        }
+        if (i == s.length() || i == 0) {
+            return null;
+        }
+        return s.substring(i);
+    }
+
+    private static int num(String s, int def) {
+        try {
+            return (int) Double.parseDouble(s.trim());
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    // ---------------- 带参数指令 ----------------
+
+    /** 状态类指令执行后按开关播报结果（车机系统 TTS，DiLink 上即小迪语音引擎） */
+    private static void say(Context ctx, String text) {
+        if (KeyConfig.load(ctx).speakOn) {
+            CmdRun.speak(text);
+        }
+    }
+
+    private static boolean withArg(Context ctx, String head, String arg, int depth) {
+        String h = norm(head);
+        if ("启动应用".equals(h) || "启动".equals(h)) {
+            CmdRun.startApp(ctx, arg);
+            return true;
+        }
+        if ("强制关闭".equals(h) || "强关".equals(h)) {
+            CmdRun.forceStop(arg);
+            return true;
+        }
+        if ("画中画".equals(h) || "画中画二".equals(h) || "小窗".equals(h)) {
+            CmdRun.smallWindow(ctx, arg);
+            return true;
+        }
+        if ("投屏".equals(h)) {
+            CmdRun.castTo(ctx, arg);
+            return true;
+        }
+        if ("禁用".equals(h)) {
+            CmdRun.setEnabled(arg, false);
+            return true;
+        }
+        if ("启用".equals(h)) {
+            CmdRun.setEnabled(arg, true);
+            return true;
+        }
+        if ("提示".equals(h)) {
+            DpadAvcService.toast(arg);
+            return true;
+        }
+        if ("语音".equals(h) || "播报".equals(h)) {
+            CmdRun.speak(arg);
+            return true;
+        }
+        if ("音量".equals(h) || "导航音量".equals(h)) {
+            CmdRun.volume(num(arg, 30));
+            return true;
+        }
+        if ("屏幕亮度".equals(h)) {
+            CmdRun.brightness(num(arg, 50));
+            return true;
+        }
+        if ("温度".equals(h)) {
+            int v = num(arg, 24);
+            setTemp("main", v);
+            say(ctx, "温度" + v + "度");
+            return true;
+        }
+        if ("风量".equals(h)) {
+            int v = num(arg, 3);
+            BydCar.acWind(v);
+            say(ctx, "风量" + v + "档");
+            return true;
+        }
+        if ("延迟".equals(h) || "延迟(单位:秒)".equals(h)) {
+            return delay(num(arg, 1));
+        }
+        if ("SHELL".equals(h) || "sh".equalsIgnoreCase(h)) {
+            CmdRun.shell(arg);
+            return true;
+        }
+        if ("点击".equals(h)) {
+            String[] xy = arg.toLowerCase().split("x");
+            if (xy.length >= 2) {
+                CmdRun.tap(num(xy[0], 0), num(xy[1], 0));
+                return true;
+            }
+            return false;
+        }
+        if ("变量".equals(h)) {
+            int eq = arg.indexOf('=');
+            if (eq > 0) {
+                setVar(ctx, arg.substring(0, eq).trim(), num(arg.substring(eq + 1), 0));
+                return true;
+            }
+            return false;
+        }
+        if ("指令集".equals(h) || "集".equals(h) || "迪P".equals(h)) {
+            String body = CmdBook.body(ctx, arg);
+            if (body == null) {
+                DpadAvcService.toast("指令集不存在：" + arg);
+                return true;
+            }
+            seq(ctx, body, depth + 1);
+            return true;
+        }
+        if ("高德导航".equals(h) || "高德车机".equals(h)) {
+            CmdRun.amapNavi(arg);
+            return true;
+        }
+        if ("摄像头".equals(h)) {
+            return cam(num(arg, 0));
+        }
+        if ("SOC".equals(h) || "保电量".equals(h) || "电量保持".equals(h)) {
+            return BydCar.socTarget(num(arg, 25));
+        }
+        if ("氛围灯色".equals(h) || "氛围灯颜色".equals(h)) {
+            return BydCar.featureByName("氛围灯颜色", num(arg, 1));
+        }
+        if ("氛围灯亮度".equals(h)) {
+            return BydCar.featureByName("氛围灯亮度", num(arg, 5));
+        }
+        if ("能量回馈".equals(h) || "回馈".equals(h)) {
+            return BydCar.energyFeedback(!("较大".equals(arg) || "大".equals(arg)));
+        }
+        if ("转向助力".equals(h)) {
+            return BydCar.steerAssis(!"运动".equals(arg));
+        }
+        if ("车控".equals(h)) {
+            int eq = arg.indexOf('=');
+            if (eq <= 0) {
+                return false;
+            }
+            return carControl(arg.substring(0, eq).trim(), arg.substring(eq + 1).trim());
+        }
+        if ("仪表亮度".equals(h) || "LED亮度".equals(h) || "节目".equals(h)
+                || "节目组".equals(h)) {
+            return notSupported(h);
+        }
+        if ("MQTT".equals(h) || "音效".equals(h) || "车模型".equals(h) || "车模".equals(h)
+                || "D档车模".equals(h) || "重置局域网".equals(h)) {
+            return notSupported(h);
+        }
+        return false;
+    }
+
+    /** 车控:名称=值 —— 开关类取「开/关」，其余按数字下发；未知名称返回 false 交给后续解析 */
+    private static boolean carControl(String name, String val) {
+        boolean on = isOn(val);
+        if (BydCar.hasFeatureAlias(name)) {
+            return BydCar.featureByName(name, num(val, on ? 100 : 0));
+        }
+        if ("开锁方式".equals(name)) {
+            return BydCar.lockOff(!("仅驾驶".equals(val) || "驾驶员".equals(val)));
+        }
+        if ("回家照明".equals(name) || "离家照明".equals(name)) {
+            return BydCar.lightDelay("回家照明".equals(name), num(val, 10));
+        }
+        if ("能量回馈".equals(name)) {
+            return BydCar.energyFeedback(!"较大".equals(val));
+        }
+        if ("转向助力".equals(name)) {
+            return BydCar.steerAssis(!"运动".equals(val));
+        }
+        if ("空调自动模式".equals(name)) {
+            return BydCar.acAutoAir("经济".equals(val) || "eco".equalsIgnoreCase(val));
+        }
+        if (BydCar.hasSwitch(name)) {
+            return BydCar.setSwitch(name, on);
+        }
+        return false;
+    }
+
+    private static boolean isOn(String v) {
+        if (v == null) {
+            return true;
+        }
+        String s = v.trim();
+        return !("关".equals(s) || "off".equalsIgnoreCase(s) || "0".equals(s)
+                || "false".equalsIgnoreCase(s) || "关窗".equals(s) || "关闭".equals(s));
+    }
+
+    private static boolean delay(int sec) {        try {
+            Thread.sleep(Math.max(0, Math.min(600, sec)) * 1000L);
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
+    private static void setVar(Context ctx, String name, int v) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("cmdvars", Context.MODE_PRIVATE);
+            sp.edit().putInt("v" + name, v).commit();
+            DpadAvcService.logStatic("var " + name + "=" + v);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- 无参指令 ----------------
+
+    private static boolean noArg(Context ctx, String s) {
+        // 360 / 摄像头
+        if (is360(s, "360前视角", "前视角", "前视", "360前", "前摄像头")) {
+            CmdRun.avc(3001);
+            return true;
+        }
+        if (is360(s, "360后视角", "后视角", "后视", "360后", "后摄像头")) {
+            CmdRun.avc(3002);
+            return true;
+        }
+        if (is360(s, "360左视角", "左视角", "左视", "360左", "左摄像头")) {
+            CmdRun.avc(3003);
+            return true;
+        }
+        if (is360(s, "360右视角", "右视角", "右视", "360右", "右摄像头")) {
+            CmdRun.avc(3004);
+            return true;
+        }
+        if (is360(s, "360前广角", "前广角", "左右鱼眼")) {
+            CmdRun.avc(3006);
+            return true;
+        }
+        if (is360(s, "360后广角", "后广角", "四角度鱼眼")) {
+            CmdRun.avc(3007);
+            return true;
+        }
+        if ("关摄像头".equals(s) || "退出360".equals(s) || "关360".equals(s)) {
+            CmdRun.avcExit();
+            return true;
+        }
+        if ("启动360".equals(s) || "打开360".equals(s) || "360影像".equals(s)
+                || "全景影像".equals(s)) {
+            CmdRun.key(288);
+            return true;
+        }
+        if ("安全环顾".equals(s)) {
+            // 进 3D 后逐个视角切换，形成绕车一周
+            CmdRun.avc(3012);
+            for (int code : new int[]{3013, 3014, 3015, 3004, 3002, 3003, 3001}) {
+                try {
+                    Thread.sleep(600);
+                } catch (Throwable ignored) {
+                }
+                CmdRun.avc(code);
+            }
+            return true;
+        }
+
+        // 车控（私有 feature 通道，真车是否响应取决于车型，界面标「实验」）
+        if ("一键开窗".equals(s) || "开车窗".equals(s)) {
+            return BydCar.featureByName("车窗", 100);
+        }
+        if ("一键关窗".equals(s) || "关车窗".equals(s)) {
+            return BydCar.featureByName("车窗", 0);
+        }
+        if ("打开天窗".equals(s)) {
+            return BydCar.featureByName("天窗", 100);
+        }
+        if ("关闭天窗".equals(s) || "仅关天窗".equals(s)) {
+            return BydCar.featureByName("天窗", 0);
+        }
+        if ("天窗透气".equals(s)) {
+            return BydCar.featureByName("天窗", 20);
+        }
+        if ("开遮阳帘".equals(s)) {
+            return BydCar.featureByName("遮阳帘", 100);
+        }
+        if ("关遮阳帘".equals(s)) {
+            return BydCar.featureByName("遮阳帘", 0);
+        }
+        if ("开氛围灯".equals(s) || "氛围灯开".equals(s)) {
+            return BydCar.featureByName("氛围灯亮度", 8);
+        }
+        if ("关氛围灯".equals(s) || "氛围灯关".equals(s)) {
+            return BydCar.featureByName("氛围灯亮度", 0);
+        }
+        if ("运动模式".equals(s) || "SPORT模式".equals(s)) {
+            boolean ok = BydCar.featureByName("运行模式", 1);
+            say(ctx, "运动模式");
+            return ok;
+        }
+        if ("经济模式".equals(s) || "ECO模式".equals(s)) {
+            boolean ok = BydCar.featureByName("运行模式", 2);
+            say(ctx, "经济模式");
+            return ok;
+        }
+        if ("正常模式".equals(s) || "舒适模式".equals(s)) {
+            boolean ok = BydCar.featureByName("运行模式", 0);
+            say(ctx, "舒适模式");
+            return ok;
+        }
+        if ("最大回馈".equals(s) || "较大回馈".equals(s)) {
+            boolean ok = BydCar.energyFeedback(false);
+            say(ctx, "最大回馈");
+            return ok;
+        }
+        if ("标准回馈".equals(s)) {
+            boolean ok = BydCar.energyFeedback(true);
+            say(ctx, "标准回馈");
+            return ok;
+        }
+
+        // 导航
+        if ("返回".equals(s)) {
+            DpadAvcService.global("back");
+            return true;
+        }
+        if ("回到主页".equals(s) || "回主页".equals(s) || "主页".equals(s) || "返回桌面".equals(s)) {
+            DpadAvcService.global("home");
+            return true;
+        }
+        if ("最近任务".equals(s) || "后台".equals(s)) {
+            DpadAvcService.global("recents");
+            return true;
+        }
+        if ("通知栏".equals(s) || "下拉通知栏".equals(s)) {
+            DpadAvcService.global("notif");
+            return true;
+        }
+        if ("快捷设置".equals(s) || "下拉快捷设置".equals(s)) {
+            DpadAvcService.global("qs");
+            return true;
+        }
+        if ("分屏".equals(s)) {
+            DpadAvcService.global("split");
+            return true;
+        }
+
+        // 系统面板
+        if ("无障碍设置".equals(s)) {
+            CmdRun.openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            return true;
+        }
+        if ("ADB设置".equals(s) || "开发者选项".equals(s)) {
+            CmdRun.openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+            return true;
+        }
+        if ("开ADB".equals(s) || "打开ADB".equals(s)) {
+            CmdRun.adbTcp(true);
+            return true;
+        }
+        if ("关ADB".equals(s) || "关闭ADB".equals(s)) {
+            CmdRun.adbTcp(false);
+            return true;
+        }
+        if ("开WIFI".equals(s) || "打开WIFI".equals(s)) {
+            CmdRun.wifi(true);
+            return true;
+        }
+        if ("关WIFI".equals(s) || "关闭WIFI".equals(s)) {
+            CmdRun.wifi(false);
+            return true;
+        }
+        if ("全屏显示".equals(s)) {
+            CmdRun.immersive(true);
+            return true;
+        }
+        if ("退出全屏".equals(s)) {
+            CmdRun.immersive(false);
+            return true;
+        }
+        if ("导航栏开关".equals(s)) {
+            CmdRun.navBarToggle();
+            return true;
+        }
+        if ("截图".equals(s)) {
+            CmdRun.screenshot();
+            return true;
+        }
+        if ("灭屏".equals(s) || "屏息".equals(s) || "息屏".equals(s)) {
+            CmdRun.screenOff();
+            return true;
+        }
+        if ("清理加速".equals(s) || "全关应用".equals(s) || "一键清理".equals(s)) {
+            CmdRun.killAll();
+            return true;
+        }
+        if ("退出导航".equals(s)) {
+            CmdRun.forceStop("com.autonavi.amapauto");
+            return true;
+        }
+        if ("空调面板".equals(s) || "空调悬浮".equals(s)) {
+            if (!CmdRun.startFirst(ctx, "com.byd.ac", "com.byd.hvac",
+                    "com.byd.vehiclecontrol", "com.byd.accontrol")) {
+                DpadAvcService.toast("未找到空调界面");
+            }
+            return true;
+        }
+        if ("空白指令".equals(s) || "空白".equals(s)) {
+            return true;
+        }
+        if ("智能助理".equals(s) || "小迪".equals(s)) {
+            // KEYCODE_AUTO_MEDIA_VOICE（BYD 平台定义）
+            CmdRun.key(290);
+            return true;
+        }
+
+        // 媒体
+        if ("上一曲".equals(s) || "上一个".equals(s)) {
+            CmdRun.key(88);
+            return true;
+        }
+        if ("下一曲".equals(s) || "下一个".equals(s)) {
+            CmdRun.key(87);
+            return true;
+        }
+        if ("播放".equals(s)) {
+            CmdRun.key(126);
+            return true;
+        }
+        if ("暂停".equals(s) || "暂停播放".equals(s)) {
+            CmdRun.key(127);
+            return true;
+        }
+        if ("静音".equals(s)) {
+            CmdRun.key(113);
+            return true;
+        }
+        if ("音量加".equals(s) || "音量+".equals(s)) {
+            CmdRun.key(115);
+            return true;
+        }
+        if ("音量减".equals(s) || "音量-".equals(s)) {
+            CmdRun.key(114);
+            return true;
+        }
+
+        // 空调
+        if ("空调开关".equals(s) || "空调".equals(s)) {
+            boolean on = !BydCar.acOn();
+            boolean ok = BydCar.ac(on);
+            say(ctx, on ? "空调已开启" : "空调已关闭");
+            return ok;
+        }
+        if ("空调开".equals(s)) {
+            boolean ok = BydCar.ac(true);
+            say(ctx, "空调已开启");
+            return ok;
+        }
+        if ("空调关".equals(s)) {
+            boolean ok = BydCar.ac(false);
+            say(ctx, "空调已关闭");
+            return ok;
+        }
+        if ("后空调开".equals(s)) {
+            return BydCar.acRear(true);
+        }
+        if ("后空调关".equals(s)) {
+            return BydCar.acRear(false);
+        }
+        if ("内循环".equals(s)) {
+            boolean ok = BydCar.acCycle(false);
+            say(ctx, "内循环");
+            return ok;
+        }
+        if ("外循环".equals(s)) {
+            boolean ok = BydCar.acCycle(true);
+            say(ctx, "外循环");
+            return ok;
+        }
+        if ("内外循环".equals(s) || "循环切换".equals(s)) {
+            boolean ok = BydCar.acCycleOut();
+            say(ctx, BydCar.acCycleNow() ? "外循环" : "内循环");
+            return ok;
+        }
+        if ("自动空调".equals(s)) {
+            return BydCar.acCtrlMode(true);
+        }
+        if ("分控开".equals(s)) {
+            return BydCar.acSeparate(true);
+        }
+        if ("分控关".equals(s)) {
+            return BydCar.acSeparate(false);
+        }
+        if ("通风".equals(s)) {
+            return BydCar.acVent(true);
+        }
+        if ("前除霜".equals(s)) {
+            return BydCar.acDefrostToggle(true);
+        }
+        if ("前除霜开".equals(s)) {
+            return BydCar.acDefrost(true, true);
+        }
+        if ("前除霜关".equals(s)) {
+            return BydCar.acDefrost(true, false);
+        }
+        if ("后除霜".equals(s)) {
+            return BydCar.acDefrostToggle(false);
+        }
+        if ("后除霜开".equals(s)) {
+            return BydCar.acDefrost(false, true);
+        }
+        if ("后除霜关".equals(s)) {
+            return BydCar.acDefrost(false, false);
+        }
+        if ("静默吹脸".equals(s)) {
+            return BydCar.acWindMode("face");
+        }
+        if ("静默吹脚".equals(s)) {
+            return BydCar.acWindMode("foot");
+        }
+        if ("静默吹玻璃".equals(s)) {
+            return BydCar.acWindMode("defrost");
+        }
+        if ("静默吹脸吹脚".equals(s)) {
+            return BydCar.acWindMode("facefoot");
+        }
+        if ("静默吹脸吹玻璃".equals(s)) {
+            return BydCar.acWindMode("facedefrost");
+        }
+        if ("静默吹脚吹玻璃".equals(s)) {
+            return BydCar.acWindMode("footdefrost");
+        }
+        if ("静默吹脸吹脚除霜".equals(s)) {
+            return BydCar.acWindMode("facefootdefrost");
+        }
+
+        // 已知但依赖私有接口的指令：给出明确说明，而不是「未知指令」
+        if (CmdLib.known(s)) {
+            notSupported(s);
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean is360(String s, String... keys) {
+        for (String k : keys) {
+            if (k.equals(s)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean cam(int id) {
+        int[] map = {3001, 3002, 3003, 3004};
+        if (id >= 0 && id < map.length) {
+            CmdRun.avc(map[id]);
+            return true;
+        }
+        return false;
+    }
+
+    private static void setTemp(String area, int v) {
+        if (v < 10 || v > 35) {
+            DpadAvcService.toast("温度超出范围：" + v);
+            return;
+        }
+        BydCar.acTemp(area, v);
+    }
+
+    private static boolean notSupported(String what) {
+        DpadAvcService.toast("「" + what + "」需要车机私有接口，当前版本未开放");
+        DpadAvcService.logStatic("cmd not supported: " + what);
+        return true;
+    }
+}

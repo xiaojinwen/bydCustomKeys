@@ -1,0 +1,334 @@
+package com.xiaojw.dpadavc;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+
+import java.util.HashMap;
+
+/**
+ * 按键手势识别：单击 / 双击 / 长按。
+ *  - 只配置了单击 -> 抬起立即执行，零延迟
+ *  - 配了双击 -> 抬起后等 doubleMs 再决定单击，期间第二次按下立即执行双击
+ *  - 配了长按 -> 按住 longMs 立即执行长按，抬手不再触发单击
+ *  - 未在配置里的键 -> 走 v2.3 的 360 视角原生逻辑（上/下循环，左/右直切）
+ */
+final class KeyRouter {
+
+    private final DpadAvcService svc;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final HashMap<Integer, State> states = new HashMap<Integer, State>();
+
+    private int lastDir = 0;
+    private long lastDispatch = 0;
+    private static final long LEGACY_DEBOUNCE_MS = 200;
+    /** 360 界面下由本模块默认接管的方向键（上/下循环前视、后视，左/右直切） */
+    private static boolean isLegacyKey(int code) {
+        return code == 291 || code == 292 || code == 88 || code == 87;
+    }
+
+    private static final class State {
+        boolean longFired;
+        boolean doubleFired;
+        boolean singlePending;
+        Runnable longTask;
+        Runnable singleTask;
+    }
+
+    /** 中间键：用户可学习的 midKey，另外兼容标准静音码 164 */
+    private static boolean isMidKey(int code, KeyConfig cfg) {
+        return code == cfg.midKey || (cfg.midKey == 113 && code == 164);
+    }
+
+    KeyRouter(DpadAvcService svc) {
+        this.svc = svc;
+    }
+
+    void reset() {
+        lastDir = 0;
+        for (State s : states.values()) {
+            if (s.longTask != null) {
+                h.removeCallbacks(s.longTask);
+            }
+            if (s.singleTask != null) {
+                h.removeCallbacks(s.singleTask);
+            }
+        }
+        states.clear();
+        Actions.resetCycles();
+    }
+
+    /** @return true 表示消费掉该按键事件 */
+    boolean handle(KeyEvent e) {
+        KeyConfig cfg = KeyConfig.load(svc);
+        int code = e.getKeyCode();
+        KeyConfig.Rule rule = cfg.enabled ? cfg.rule(code) : null;
+
+        // 内置功能：中间键（出厂是静音）改成播放/暂停；该键配了动作时以配置优先
+        if (cfg.midPlay && isMidKey(code, cfg) && (rule == null || !rule.claimed())) {
+            return midPlay(e);
+        }
+
+        // 内置功能：空调界面里方向键调温度/风量；同样以用户配置优先。
+        // 空调模式（acAny）打开后全局生效，360 影像界面除外（那里方向键仍切视角）
+        boolean acScope = cfg.acAny ? !svc.isAvcVisibleNow() : svc.isAcVisibleNow();
+        if (cfg.acKnob && (rule == null || !rule.claimed())
+                && isLegacyKey(code) && acScope) {
+            return acKnob(cfg, code, e);
+        }
+
+        if (rule == null) {
+            // 某些键长按会额外上报 LP 键值，基础键配了长按就把 LP 一起吞掉，避免冒出原功能
+            if (cfg.enabled) {
+                int base = Keys.baseOfLp(code);
+                if (base > 0) {
+                    KeyConfig.Rule br = cfg.rule(base);
+                    if (br != null && KeyConfig.filled(br.lng)) {
+                        return true;
+                    }
+                }
+            }
+            return legacy(code, e);
+        }
+
+        if (KeyConfig.COND_AVC.equals(rule.cond) && !svc.isAvcVisibleNow()) {
+            return false; // 条件不满足：完全放行原功能
+        }
+        if (!rule.claimed()) {
+            // 建了配置项但三条动作都没填：等同于没配置，交回默认 360 逻辑，别把视角切换一起废掉
+            return legacy(code, e);
+        }
+        gesture(cfg, rule, e);
+        return true;
+    }
+
+    private void gesture(KeyConfig cfg, KeyConfig.Rule rule, KeyEvent e) {
+        final int code = e.getKeyCode();
+        Integer key = Integer.valueOf(code);
+        State st = states.get(key);
+        if (st == null) {
+            st = new State();
+            states.put(key, st);
+        }
+        int action = e.getAction();
+
+        if (action == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            if (st.singlePending) {
+                // 双击窗口内的第二次按下
+                h.removeCallbacks(st.singleTask);
+                st.singlePending = false;
+                st.doubleFired = true;
+                fire(rule, 2, code);
+            } else {
+                st.doubleFired = false;
+            }
+            st.longFired = false;
+            if (st.longTask != null) {
+                h.removeCallbacks(st.longTask);
+                st.longTask = null;
+            }
+            if (KeyConfig.filled(rule.lng)) {
+                final State stRef = st;
+                st.longTask = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (stRef.doubleFired || stRef.singlePending) {
+                            return;
+                        }
+                        stRef.longFired = true;
+                        KeyConfig.Rule now = KeyConfig.load(svc).rule(code);
+                        if (now != null) {
+                            fire(now, 3, code);
+                        }
+                    }
+                };
+                h.postDelayed(st.longTask, cfg.longMs);
+            }
+            return;
+        }
+
+        if (action == KeyEvent.ACTION_DOWN) {
+            return; // 长按重复事件
+        }
+
+        if (action == KeyEvent.ACTION_UP) {
+            if (st.longTask != null) {
+                h.removeCallbacks(st.longTask);
+                st.longTask = null;
+            }
+            if (st.longFired) {
+                st.longFired = false;
+                return;
+            }
+            if (st.doubleFired) {
+                st.doubleFired = false;
+                return;
+            }
+            if (KeyConfig.filled(rule.dbl)) {
+                // 需要等一个双击窗口
+                st.singlePending = true;
+                final State stRef = st;
+                st.singleTask = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!stRef.singlePending) {
+                            return;
+                        }
+                        stRef.singlePending = false;
+                        KeyConfig.Rule now = KeyConfig.load(svc).rule(code);
+                        if (now != null) {
+                            fire(now, 1, code);
+                        }
+                    }
+                };
+                h.postDelayed(st.singleTask, cfg.doubleMs);
+            } else {
+                fire(rule, 1, code);
+            }
+        }
+    }
+
+    private void fire(KeyConfig.Rule rule, int gesture, int code) {
+        String action = gesture == 1 ? rule.single : (gesture == 2 ? rule.dbl : rule.lng);
+        String g = gesture == 1 ? "单击" : (gesture == 2 ? "双击" : "长按");
+        String effective = action;
+        if (!KeyConfig.filled(effective)) {
+            // 该手势没设置：360 界面下方向键仍按模块默认行为切视角，其余键重放原键值
+            if (legacyFallback(code)) {
+                DpadAvcService.logStatic("key " + code + " " + g + " -> 360默认切换");
+                return;
+            }
+            effective = "orig";
+        }
+        DpadAvcService.logStatic("key " + code + " " + g + " -> " + effective);
+        Actions.run(svc, effective, code);
+    }
+
+    // ---------------- v2.3 原生 360 逻辑 ----------------
+
+    /** 中间键 -> 播放/暂停：按下时注入一次，抬起也吞掉，避免顺带触发静音 */
+    private boolean midPlay(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            Actions.mediaPlayPause();
+            DpadAvcService.logStatic("key " + code + " 中间键 -> 播放/暂停");
+        }
+        return true;
+    }
+
+    // ---------------- 空调界面方向键调节 ----------------
+
+    private int lastAcKey = 0;
+    private long lastAcAt = 0;
+
+    /**
+     * 空调界面生效：上=温度+1℃，下=温度-1℃，右=风量+1档，左=风量-1档。
+     * 方向键事件整个吞掉（含抬起），避免顺带触发原功能的切歌/切视角。
+     */
+    private boolean acKnob(KeyConfig cfg, int code, KeyEvent e) {
+        if (e.getAction() != KeyEvent.ACTION_DOWN || e.getRepeatCount() > 0) {
+            return true;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - lastAcAt < 180 && lastAcKey == code) {
+            return true;
+        }
+        lastAcKey = code;
+        lastAcAt = now;
+        int v = BydCar.AC_READ_FAIL;
+        String what = "";
+        switch (code) {
+            case 291:
+                v = BydCar.acTempStep(1);
+                what = "温度+1℃";
+                break;
+            case 292:
+                v = BydCar.acTempStep(-1);
+                what = "温度-1℃";
+                break;
+            case 88:
+                v = BydCar.acWindStep(1);
+                what = "风量+1档";
+                break;
+            case 87:
+                v = BydCar.acWindStep(-1);
+                what = "风量-1档";
+                break;
+            default:
+                return true;
+        }
+        if (cfg.speakOn && v != BydCar.AC_READ_FAIL) {
+            CmdRun.speak(code == 291 || code == 292
+                    ? "温度" + v + "度" : "风量" + v + "档");
+        }
+        DpadAvcService.logStatic("key " + code + " 空调调节 -> " + what
+                + (v == BydCar.AC_READ_FAIL ? "（未生效）" : " -> " + v));
+        return true;
+    }
+
+    private boolean legacy(int code, KeyEvent e) {
+        if (!isLegacyKey(code)) {
+            return false;
+        }
+        if (!KeyConfig.load(svc).avcDefault) {
+            return false; // 内置的 360 切换被关掉了：完全放行原功能
+        }
+        if (!svc.isAvcVisibleNow()) {
+            return false;
+        }
+        if (e.getAction() != KeyEvent.ACTION_DOWN || e.getRepeatCount() > 0) {
+            return true;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - lastDispatch < LEGACY_DEBOUNCE_MS) {
+            return true;
+        }
+        int pick = pickLegacy(code);
+        if (pick == 0) {
+            return true;
+        }
+        lastDispatch = now;
+        DpadAvcService.sendAvc(pick);
+        DpadAvcService.logStatic("key " + code + " 默认 360 切换 -> " + pick);
+        return true;
+    }
+
+    /** 手势路径下的兜底：某个手势没配动作时，360 界面里仍执行默认的视角切换 */
+    private boolean legacyFallback(int code) {
+        if (!isLegacyKey(code) || !KeyConfig.load(svc).avcDefault || !svc.isAvcVisibleNow()) {
+            return false;
+        }
+        int pick = pickLegacy(code);
+        if (pick == 0) {
+            return false;
+        }
+        DpadAvcService.sendAvc(pick);
+        return true;
+    }
+
+    private int pickLegacy(int code) {
+        switch (code) {
+            case 87:
+                lastDir = 0;
+                return 3004;
+            case 88:
+                lastDir = 0;
+                return 3003;
+            case 291:
+                if (lastDir != 1) {
+                    Actions.resetCycle(true);
+                }
+                lastDir = 1;
+                return Actions.nextCycle(true);
+            case 292:
+                if (lastDir != 2) {
+                    Actions.resetCycle(false);
+                }
+                lastDir = 2;
+                return Actions.nextCycle(false);
+            default:
+                return 0;
+        }
+    }
+}

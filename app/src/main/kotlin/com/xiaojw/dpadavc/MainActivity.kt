@@ -1,0 +1,900 @@
+package com.xiaojw.dpadavc
+
+import android.content.Intent
+import android.database.ContentObserver
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import top.yukonga.miuix.kmp.basic.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 配置界面（Compose 版 v3.0.0）：状态 / 按键列表 / 按键编辑 / 学习 / 测试 / 日志。
+ * 页面栈对应旧版 Page stack；弹窗统一走 SheetSpec（Compose Dialog + 全屏遮罩）。
+ */
+class MainActivity : ComponentActivity(), KeyBus.Listener {
+
+    lateinit var cfg: KeyConfig
+
+    /** cfg 变更计数：服务层 Java 对象没有 observable，靠它驱动重组 */
+    val tick = mutableIntStateOf(0)
+    val dark = mutableStateOf(true)
+    val stack = mutableStateListOf<Screen>()
+    /** 页面切换方向：1=进下一级（右滑入），-1=返回（左滑入） */
+    val navDir = mutableIntStateOf(1)
+    val inLearn = mutableStateOf(false)
+    val inTest = mutableStateOf(false)
+    var learnForMid = false
+    val testRows = mutableStateListOf<Int>()
+    /** 当前弹出的 sheet；null = 无弹窗 */
+    var sheet by mutableStateOf<SheetSpec?>(null)
+    /** 应用清单缓存 */
+    var appLauncherCache: List<Array<String>>? = null
+    var appAllCache: List<Array<String>>? = null
+    private var nightObserver: ContentObserver? = null
+
+    companion object {
+        /** Compose 层拿不到外部类引用，全局持一份 Activity（学习/编辑页要读写 cfg） */
+        var instance: MainActivity? = null
+    }
+
+    // ---------------- 生命周期 ----------------
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        instance = this
+        cfg = KeyConfig.load(this)
+        dark.value = App.darkNow(this)
+        stack.add(HomeScreen())
+        setContent { Root() }
+        overridePendingTransition(R.anim.app_in, 0)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        syncTheme()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        KeyBus.listener = this
+        cfg = KeyConfig.load(this)
+        tick.intValue++
+        watchNight()
+        syncTheme()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        unwatchNight()
+        KeyBus.listener = null
+        KeyBus.learnMode = false
+        KeyBus.testMode = false
+        inLearn.value = false
+        inTest.value = false
+    }
+
+    /** 跟随系统时把配色对齐到车机当前日夜 */
+    fun syncTheme() {
+        if (App.themeMode(this) != App.THEME_SYSTEM) return
+        val want = App.darkNow(this)
+        if (want != dark.value) dark.value = want
+    }
+
+    private fun watchNight() {
+        if (nightObserver != null) return
+        try {
+            nightObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    App.dropNightCache()
+                    syncTheme()
+                }
+            }
+            contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI, true, nightObserver!!
+            )
+        } catch (t: Throwable) {
+            nightObserver = null
+        }
+    }
+
+    private fun unwatchNight() {
+        val o = nightObserver ?: return
+        try {
+            contentResolver.unregisterContentObserver(o)
+        } catch (_: Throwable) {
+        }
+        nightObserver = null
+    }
+
+    // ---------------- 导航 ----------------
+
+    fun push(s: Screen) {
+        navDir.intValue = 1
+        stack.add(s)
+    }
+
+    fun replaceTop(s: Screen) {
+        navDir.intValue = 1
+        if (stack.isNotEmpty()) stack.removeAt(stack.size - 1)
+        stack.add(s)
+    }
+
+    fun pop() {
+        if (stack.size > 1) {
+            navDir.intValue = -1
+            stack.removeAt(stack.size - 1)
+        } else {
+            exitApp()
+        }
+    }
+
+    fun popRoot() {
+        navDir.intValue = -1
+        while (stack.size > 1) stack.removeAt(stack.size - 1)
+    }
+
+    fun popTo(target: Screen) {
+        navDir.intValue = -1
+        while (stack.size > 1 && stack.last() !== target) {
+            stack.removeAt(stack.size - 1)
+        }
+    }
+
+    private fun exitApp() {
+        try {
+            overridePendingTransition(0, R.anim.app_out)
+        } catch (_: Throwable) {
+        }
+        finish()
+    }
+
+    override fun onBackPressed() {
+        pop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if ((inLearn.value || inTest.value) && !DpadAvcService.running()
+            && event.keyCode != KeyEvent.KEYCODE_BACK
+        ) {
+            KeyBus.emit(event.keyCode, event.action, event.repeatCount)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // ---------------- 按键事件回调 ----------------
+
+    override fun onKey(code: Int, action: Int, repeat: Int) {
+        if (inLearn.value && action == KeyEvent.ACTION_DOWN && repeat == 0) {
+            KeyBus.learnMode = false
+            inLearn.value = false
+            KeyBus.swallowRest(code)
+            if (learnForMid) {
+                learnForMid = false
+                cfg.midKey = code
+                KeyConfig.save(this, cfg)
+                DpadAvcService.toast("中间键已绑定：" + Keys.nameOf(code) + "（" + code + "）")
+                tick.intValue++
+                pop()
+                return
+            }
+            val r = cfg.ensure(code)
+            if (r.name == null || r.name.isEmpty()) r.name = Keys.nameOf(code)
+            KeyConfig.save(this, cfg)
+            replaceTop(KeyEditScreen(code))
+            return
+        }
+        if (inTest.value && action == KeyEvent.ACTION_DOWN && repeat == 0) {
+            testRows.add(code)
+            while (testRows.size > 14) testRows.removeAt(0)
+        }
+    }
+
+    // ---------------- 弹窗 ----------------
+
+    fun showSheet(
+        title: String,
+        cancel: String = "取消",
+        content: @Composable ColumnScope.() -> Unit
+    ) {
+        sheet = SheetSpec(title, cancel, content)
+    }
+
+    fun closeSheet() {
+        sheet = null
+    }
+
+    fun confirm(title: String, msg: String, okText: String, onOk: Runnable) {
+        showSheet(title) {
+            Text(
+                msg, fontSize = 13.sp, lineHeight = 19.sp,
+                color = LocalPal.current.sub.c(),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            DpButton(okText, false, Modifier.padding(top = 12.dp), textColor = LocalPal.current.warn) {
+                closeSheet()
+                onOk.run()
+            }
+        }
+    }
+
+    fun notice(title: String, msg: String) {
+        showSheet(title, "知道了") {
+            Text(
+                msg, fontSize = 13.sp, lineHeight = 19.sp,
+                color = LocalPal.current.sub.c(),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+
+    // ---------------- 备份导入导出 ----------------
+
+    private val reqExport = 0x5E01
+    private val reqImport = 0x5E02
+    private val fallbackFile = "dpadavc-keys.json"
+
+    fun exportConfig() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(
+                Intent.EXTRA_TITLE,
+                "dpadavc-keys-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
+            )
+        }
+        val handled = try {
+            i.resolveActivity(packageManager) != null
+        } catch (_: Throwable) {
+            false
+        }
+        if (handled) {
+            try {
+                startActivityForResult(i, reqExport)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        exportToDownload()
+    }
+
+    private fun exportToDownload() {
+        val json = KeyConfig.exportJson(this, cfg)
+        try {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, fallbackFile).writeText(json, Charsets.UTF_8)
+            DpadAvcService.toast("已导出到 Download/$fallbackFile")
+        } catch (t: Throwable) {
+            DpadAvcService.toast("导出失败：$t")
+        }
+    }
+
+    fun pickImport() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/json", "text/plain", "application/octet-stream")
+            )
+        }
+        val handled = try {
+            i.resolveActivity(packageManager) != null
+        } catch (_: Throwable) {
+            false
+        }
+        if (handled) {
+            try {
+                startActivityForResult(i, reqImport)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        importFromDownload()
+    }
+
+    private fun importFromDownload() {
+        try {
+            val f = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                fallbackFile
+            )
+            if (!f.exists()) {
+                notice(
+                    "没有找到文件",
+                    "Download/$fallbackFile 不存在。\n" +
+                        "把这台车导出的备份放到这个路径，或者安装一个文件管理器再导入。"
+                )
+                return
+            }
+            handleImportText(f.readText())
+        } catch (t: Throwable) {
+            notice("读取失败", t.toString())
+        }
+    }
+
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (res != RESULT_OK || data?.data == null) return
+        val uri = data.data!!
+        if (req == reqExport) {
+            try {
+                val os: OutputStream? = contentResolver.openOutputStream(uri, "wt")
+                if (os == null) throw java.io.IOException("打不开目标文件")
+                os.use {
+                    it.write(KeyConfig.exportJson(this, cfg).toByteArray(Charsets.UTF_8))
+                    it.flush()
+                }
+                DpadAvcService.toast("已导出 " + cfg.rules.size + " 个按键")
+            } catch (t: Throwable) {
+                DpadAvcService.toast("导出失败：$t")
+            }
+            return
+        }
+        if (req == reqImport) {
+            try {
+                val bo = ByteArrayOutputStream()
+                val ins: InputStream? = contentResolver.openInputStream(uri)
+                if (ins == null) throw java.io.IOException("打不开该文件")
+                ins.use { bo.write(it.readBytes()) }
+                handleImportText(String(bo.toByteArray(), Charsets.UTF_8))
+            } catch (t: Throwable) {
+                notice("读取失败", t.toString())
+            }
+        }
+    }
+
+    fun handleImportText(text: String) {
+        val im = KeyConfig.parseImport(text)
+        if (!im.ok()) {
+            notice("无法导入", im.error)
+            return
+        }
+        val sb = StringBuilder()
+        sb.append("文件里有 ").append(im.count).append(" 个按键")
+        if (im.skipped > 0) sb.append("，另外 ").append(im.skipped).append(" 条无效已忽略")
+        sb.append("。\n格式 v").append(im.schema)
+        if (im.appVersion.isNotEmpty()) sb.append("，导出自 v").append(im.appVersion)
+        sb.append("。\n当前配置有 ").append(cfg.rules.size).append(" 个按键。")
+        if (im.warn.isNotEmpty()) sb.append("\n").append(im.warn).append("。")
+        sb.append("\n\n两种导入方式：替换会连开关一起改成文件里的设置；合并只补按键，开关保持不动。")
+        showSheet("导入配置") {
+            Text(
+                sb.toString(), fontSize = 13.sp, lineHeight = 19.sp,
+                color = LocalPal.current.sub.c()
+            )
+            OptionRow("替换全部（共 " + im.count + " 个）") {
+                closeSheet(); applyImport(im, true)
+            }
+            OptionRow("合并（同键位用文件里的覆盖）") {
+                closeSheet(); applyImport(im, false)
+            }
+        }
+    }
+
+    fun applyImport(im: KeyConfig.Imported, replace: Boolean) {
+        val before = cfg.rules.size
+        if (replace) {
+            cfg.rules.clear()
+            cfg.enabled = im.cfg.enabled
+            cfg.doubleMs = im.cfg.doubleMs
+            cfg.longMs = im.cfg.longMs
+            cfg.avcDefault = im.cfg.avcDefault
+            cfg.acKnob = im.cfg.acKnob
+            cfg.acAny = im.cfg.acAny
+            cfg.speakOn = im.cfg.speakOn
+            cfg.midPlay = im.cfg.midPlay
+            cfg.midKey = im.cfg.midKey
+            cfg.rules.putAll(im.cfg.rules)
+        } else {
+            cfg.mergeFrom(im.cfg)
+        }
+        KeyConfig.save(this, cfg)
+        if (replace) {
+            DpadAvcService.toast("已替换为 " + cfg.rules.size + " 个按键")
+        } else {
+            val now = cfg.rules.size
+            DpadAvcService.toast(
+                if (now > before) "已合并，按键从 $before 个增至 $now 个"
+                else "已合并，现在 $now 个按键"
+            )
+        }
+        tick.intValue++
+    }
+
+    fun openAccessibility() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (t: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ---------------- 应用清单（应用选择器数据源） ----------------
+
+    fun allApps(withHidden: Boolean): List<Array<String>> {
+        if (!withHidden && appLauncherCache != null) return appLauncherCache!!
+        if (withHidden && appAllCache != null) return appAllCache!!
+        val out = ArrayList<Array<String>>()
+        val seen = HashSet<String>()
+        try {
+            val pm = packageManager
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (ri in pm.queryIntentActivities(i, 0)) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == packageName || seen.contains(pkg)) continue
+                seen.add(pkg)
+                val label = try {
+                    ri.loadLabel(pm)?.toString() ?: pkg
+                } catch (_: Throwable) {
+                    pkg
+                }
+                out.add(arrayOf(label, pkg))
+            }
+            if (withHidden) {
+                for (ai in pm.getInstalledApplications(0)) {
+                    val pkg = ai.packageName ?: continue
+                    if (pkg == packageName || seen.contains(pkg)) continue
+                    seen.add(pkg)
+                    val label = try {
+                        pm.getApplicationLabel(ai)?.toString() ?: pkg
+                    } catch (_: Throwable) {
+                        pkg
+                    }
+                    out.add(arrayOf(label, pkg))
+                }
+            }
+            out.sortWith(Comparator { a, b ->
+                val r = a[0].compareTo(b[0], ignoreCase = true)
+                if (r != 0) r else a[1].compareTo(b[1], ignoreCase = true)
+            })
+        } catch (_: Throwable) {
+        }
+        if (withHidden) appAllCache = out else appLauncherCache = out
+        return out
+    }
+
+    // ---------------- 动作应用（跨页回填） ----------------
+
+    fun applyAction(edit: KeyEditScreen, gesture: Int, action: String) {
+        when (gesture) {
+            1 -> edit.draft.single = action
+            2 -> edit.draft.dbl = action
+            else -> edit.draft.lng = action
+        }
+        popTo(edit)
+    }
+
+    fun tailLog(lines: Int): String {
+        val f = File(filesDir, "dpadavc.log")
+        if (!f.exists() || f.length() == 0L) return "（暂无日志）"
+        return try {
+            RandomAccessFile(f, "r").use { raf ->
+                val len = raf.length()
+                val start = Math.max(0L, len - 8192)
+                raf.seek(start)
+                val buf = ByteArray((len - start).toInt())
+                raf.readFully(buf)
+                val all = String(buf, Charsets.UTF_8).split("\n")
+                val from = Math.max(0, all.size - lines)
+                StringBuilder().apply {
+                    for (i in from until all.size) append(all[i]).append('\n')
+                }.toString()
+            }
+        } catch (t: Throwable) {
+            "读取失败: $t"
+        }
+    }
+
+    // ---------------- 根视图 ----------------
+
+    @Composable
+    fun Root() {
+        val pal = remember(dark.value) { Pal(dark.value) }
+        // ★ v3.2.0：包一层 MiuixTheme，miuix 组件（Switch/Slider 等）取到正确的日夜配色
+        val scheme = if (pal.dark) {
+            top.yukonga.miuix.kmp.theme.darkColorScheme()
+        } else {
+            top.yukonga.miuix.kmp.theme.lightColorScheme()
+        }
+        top.yukonga.miuix.kmp.theme.MiuixTheme(colors = scheme) {
+            CompositionLocalProvider(LocalPal provides pal) {
+            // 状态栏 / 导航栏跟主题走（对应 paintChrome）
+            DisposableEffect(pal.dark) {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(pal.bg.toInt()))
+                window.statusBarColor = pal.bg.toInt()
+                window.navigationBarColor = pal.bg.toInt()
+                val ctl = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                ctl.isAppearanceLightStatusBars = !pal.dark
+                ctl.isAppearanceLightNavigationBars = !pal.dark
+                onDispose { }
+            }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(pal.bg.c())
+            ) {
+                Header()
+                val top = stack.lastOrNull()
+                AnimatedContent(
+                    targetState = top,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        val fwd = navDir.intValue >= 0
+                        (
+                            slideInHorizontally(
+                                tween(210, easing = CubicBezierEasing(0f, 0f, 0.2f, 1f))
+                            ) { w -> if (fwd) (w * 0.20f).toInt() else -(w * 0.14f).toInt() } +
+                                fadeIn(tween(210), initialAlpha = 0.35f)
+                        ) togetherWith (
+                            slideOutHorizontally(
+                                tween(150, easing = CubicBezierEasing(0.4f, 0f, 1f, 1f))
+                            ) { w -> (w * 0.22f).toInt() } +
+                                fadeOut(tween(150), targetAlpha = 0.25f)
+                        )
+                    },
+                    label = "page"
+                ) { t ->
+                    if (t != null) ScreenHost(t)
+                }
+            }
+            DialogHost()
+        }
+        }
+    }
+
+    @Composable
+    fun Header() {
+        val pal = LocalPal.current
+        val top = stack.lastOrNull()
+        val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(pal.bg.c())
+                .padding(start = 6.dp, end = 16.dp, top = statusBar + 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (stack.size > 1) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { pop() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("←", fontSize = 20.sp, color = pal.text.c())
+                }
+            }
+            Text(
+                top?.title ?: "按键助手",
+                modifier = Modifier
+                    .padding(start = if (stack.size > 1) 4.dp else 26.dp)
+                    .weight(1f),
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = pal.text.c()
+            )
+            Text("v" + App.versionName(this@MainActivity), fontSize = 12.sp, color = pal.sub.c())
+        }
+    }
+
+    /** 单个页面宿主：滚动位置记忆 + 学习/测试模式的进出设置 */
+    @Composable
+    fun ScreenHost(s: Screen) {
+        BackHandler { pop() }
+        // 学习/测试模式跟页面进出走（对应 render() 里的重置 + 页面 build() 打开）
+        DisposableEffect(s) {
+            if (s is LearnScreen) {
+                KeyBus.learnMode = true
+                inLearn.value = true
+                learnForMid = s.forMid
+            } else if (s is TestScreen) {
+                KeyBus.testMode = true
+                inTest.value = true
+            }
+            onDispose {
+                KeyBus.learnMode = false
+                KeyBus.testMode = false
+                inLearn.value = false
+                inTest.value = false
+            }
+        }
+        val sc = remember(s) { ScrollState(s.scrollY) }
+        DisposableEffect(s) {
+            onDispose { s.scrollY = sc.value }
+        }
+        val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(sc)
+                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp + navPad)
+        ) {
+            ScreenBody(s)
+        }
+    }
+
+    @Composable
+    fun ScreenBody(s: Screen) {
+        when (s) {
+            is HomeScreen -> HomeScreenUi(s)
+            is BackupScreen -> BackupScreenUi(s)
+            is AddKeyScreen -> AddKeyScreenUi(s)
+            is LearnScreen -> LearnScreenUi(s)
+            is TestScreen -> TestScreenUi(s)
+            is LogScreen -> LogScreenUi(s)
+            is SdkScreen -> SdkScreenUi(s)
+            is KeyEditScreen -> KeyEditScreenUi(s)
+            is ActionPickerScreen -> ActionPickerUi(s)
+            is ViewPickerScreen -> ViewPickerUi(s)
+            is GlobalPickerScreen -> GlobalPickerUi(s)
+            is InputScreen -> InputScreenUi(s)
+            is CmdBuildScreen -> CmdBuildScreenUi(s)
+            is PairScreen -> PairScreenUi(s)
+            is CmdListScreen -> CmdListScreenUi(s)
+            is CmdSetListScreen -> CmdSetListScreenUi(s)
+        }
+    }
+}
+
+/** 弹窗描述：标题 + 底部按钮文字 + 内容 */
+class SheetSpec(
+    val title: String,
+    val cancel: String,
+    val content: @Composable ColumnScope.() -> Unit
+)
+
+// ---------------- 页面定义（对应旧版 Page 内部类） ----------------
+
+open class Screen {
+    open val title: String = "按键助手"
+    var scrollY: Int = 0
+}
+
+class HomeScreen : Screen()
+class BackupScreen : Screen() {
+    override val title = "配置备份"
+}
+
+class AddKeyScreen : Screen() {
+    override val title = "添加按键"
+}
+
+class LearnScreen(val forMid: Boolean) : Screen() {
+    override val title = if (forMid) "学习中间键" else "学习按键"
+}
+
+class TestScreen : Screen() {
+    override val title = "按键测试"
+}
+
+class LogScreen : Screen() {
+    override val title = "运行日志"
+}
+
+class SdkScreen : Screen() {
+    override val title = "车控能力探测"
+}
+
+class KeyEditScreen(val code: Int) : Screen() {
+    override val title = "按键 $code"
+    val draft: KeyConfig.Rule =
+        MainActivity.instance?.cfg?.ensure(code)?.copy() ?: KeyConfig.Rule(code)
+}
+
+class ActionPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {
+    override val title =
+        if (gesture == 1) "单击动作" else (if (gesture == 2) "双击动作" else "长按动作")
+}
+
+class ViewPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {
+    override val title = "选择视角"
+}
+
+class GlobalPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {
+    override val title = "全局动作"
+}
+
+class InputScreen(
+    val edit: KeyEditScreen,
+    val gesture: Int,
+    override val title: String,
+    val prefix: String,
+    val hint: String,
+    val pickPkg: Boolean
+) : Screen() {
+    var text by mutableStateOf("")
+}
+
+/** 指令构建页：子类决定保存到哪里 */
+abstract class CmdBuildScreen(pageTitle: String) : Screen(), CmdSink {
+    override val title: String = pageTitle
+    var draft by mutableStateOf("")
+    var manualOpen by mutableStateOf(false)
+
+    open fun allowEmpty(): Boolean = false
+    open fun precheck(): Boolean = true
+    abstract fun onSave(act: MainActivity, cmd: String)
+
+    /** 追加一条（对应 Java append）：自动补分隔 */
+    override fun insert(cmd: String) {
+        if (cmd.isEmpty()) return
+        val cur = draft
+        draft = if (cur.isNotEmpty() && !cur.endsWith("\n") && !cur.endsWith("▶") &&
+            !cur.endsWith("@")
+        ) "$cur\n$cmd" else cur + cmd
+    }
+
+    fun steps(): List<String> {
+        val out = ArrayList<String>()
+        for (part in draft.trim().replace("▶", "\n").split("\n")) {
+            val t = part.trim()
+            if (t.isNotEmpty()) out.add(t)
+        }
+        return out
+    }
+
+    fun setSteps(list: List<String>) {
+        draft = list.joinToString("\n")
+    }
+}
+
+class KeyCmdScreen(val edit: KeyEditScreen, val gesture: Int, value: String) :
+    CmdBuildScreen(if (gesture == 1) "单击指令" else (if (gesture == 2) "双击指令" else "长按指令")) {
+    init {
+        draft = value
+    }
+
+    override fun allowEmpty(): Boolean = true // 清空 = 取消这个手势的指令
+
+    override fun onSave(act: MainActivity, cmd: String) {
+        act.applyAction(edit, gesture, if (cmd.isEmpty()) "" else "cmd:$cmd")
+    }
+}
+
+class SubCmdScreen(pageTitle: String, value: String, val out: CmdSink) :
+    CmdBuildScreen(pageTitle) {
+    init {
+        draft = value
+    }
+
+    override fun onSave(act: MainActivity, cmd: String) {
+        out.insert(cmd)
+        act.pop()
+    }
+}
+
+/** 双指令切换：A ⇄ B 轮流 */
+class PairScreen(val owner: CmdBuildScreen) : Screen() {
+    override val title = "双指令切换"
+    var a by mutableStateOf("")
+    var b by mutableStateOf("")
+
+    init {
+        val cur = owner.draft.trim()
+        val i = cur.indexOf('@')
+        if (i > 0 && i < cur.length - 1) {
+            a = cur.substring(0, i).trim()
+            b = cur.substring(i + 1).trim()
+        }
+    }
+}
+
+class CmdListScreen(
+    val sink: CmdSink?,
+    val edit: KeyEditScreen?,
+    val gesture: Int
+) : Screen() {
+    override val title = if (sink == null && edit == null) "指令速查" else "选择指令"
+    var groupIdx by mutableStateOf(0)
+
+    fun readOnly() = sink == null && edit == null
+}
+
+class CmdSetListScreen(val sink: CmdSink?) : Screen() {
+    override val title = if (sink == null) "指令集" else "引用指令集"
+}
+
+class SetCmdScreen(val orig: CmdBook.Set?) :
+    CmdBuildScreen(if (orig == null) "新建指令集" else "编辑指令集") {
+    var nameDraft by mutableStateOf(orig?.name ?: "")
+
+    override fun precheck(): Boolean {
+        if (nameDraft.trim().isEmpty()) {
+            DpadAvcService.toast("先给指令集起个名字")
+            return false
+        }
+        return true
+    }
+
+    override fun onSave(act: MainActivity, cmd: String) {
+        val n = nameDraft.trim()
+        val all = CmdBook.load(act)
+        var replaced = false
+        for (i in all.indices) {
+            val old = all[i].name
+            if (old == n || (orig != null && old == orig.name)) {
+                all[i] = CmdBook.Set(n, cmd)
+                replaced = true
+                break
+            }
+        }
+        if (!replaced) all.add(CmdBook.Set(n, cmd))
+        CmdBook.save(act, all)
+        DpadAvcService.toast("已保存「$n」")
+        act.pop()
+    }
+}
+
+fun interface CmdSink {
+    fun insert(cmd: String)
+    /** 构建页实现追加语义，其余默认就是 insert */
+    fun append(cmd: String) = insert(cmd)
+}

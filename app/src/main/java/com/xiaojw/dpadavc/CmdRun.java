@@ -1,0 +1,362 @@
+package com.xiaojw.dpadavc;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 指令要落地用到的系统能力。全部静默失败并写日志，绝不抛给按键回调。
+ * 需要 root 的部分统一走 Shell（模块自带 su）。
+ */
+final class CmdRun {
+
+    private static TextToSpeech tts;
+    private static boolean ttsReady;
+
+    private CmdRun() {
+    }
+
+    // ---------------- 360 ----------------
+
+    static void avc(int code) {
+        DpadAvcService.sendAvc(code);
+    }
+
+    static void avcExit() {
+        DpadAvcService.global("back");
+    }
+
+    // ---------------- 应用 ----------------
+
+    static boolean pkgExists(Context ctx, String pkg) {
+        try {
+            ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 按候选包名依次尝试启动，成功一个就停 */
+    static boolean startFirst(Context ctx, String... pkgs) {
+        for (String p : pkgs) {
+            if (pkgExists(ctx, p)) {
+                startApp(ctx, p);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 包名或应用名 -> 包名 */
+    static String resolvePkg(Context ctx, String s) {
+        if (!KeyConfig.filled(s)) {
+            return null;
+        }
+        String q = s.trim();
+        try {
+            ctx.getPackageManager().getPackageInfo(q, 0);
+            return q;
+        } catch (Throwable ignored) {
+        }
+        String hit = findLabel(ctx, q);
+        if (hit != null) {
+            return hit;
+        }
+        // 常见别名
+        if (q.equals("微信")) {
+            return "com.tencent.mm";
+        }
+        if (q.equals("高德") || q.equals("高德地图") || q.equals("高德车机版")) {
+            return "com.autonavi.amapauto";
+        }
+        if (q.equals("百度地图")) {
+            return "com.baidu.BaiduMap";
+        }
+        if (q.equals("QQ音乐")) {
+            return "com.tencent.qqmusic";
+        }
+        if (q.equals("网易云音乐")) {
+            return "com.netease.cloudmusic";
+        }
+        return null;
+    }
+
+    private static String findLabel(Context ctx, String q) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            List<ApplicationInfo> list = pm.getInstalledApplications(0);
+            for (ApplicationInfo ai : list) {
+                CharSequence label = pm.getApplicationLabel(ai);
+                if (label != null && label.toString().contains(q)) {
+                    return ai.packageName;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String launcherComp(Context ctx, String pkg) {
+        try {
+            Intent it = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (it != null && it.getComponent() != null) {
+                return it.getComponent().flattenToString();
+            }
+            Intent main = new Intent(Intent.ACTION_MAIN);
+            main.addCategory(Intent.CATEGORY_LAUNCHER);
+            main.setPackage(pkg);
+            List<ResolveInfo> rs = ctx.getPackageManager().queryIntentActivities(main, 0);
+            if (rs != null && rs.size() > 0) {
+                return rs.get(0).activityInfo.packageName + "/" + rs.get(0).activityInfo.name;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    static void startApp(Context ctx, String nameOrPkg) {
+        String pkg = resolvePkg(ctx, nameOrPkg);
+        if (pkg == null) {
+            DpadAvcService.toast("找不到应用：" + nameOrPkg);
+            return;
+        }
+        String comp = launcherComp(ctx, pkg);
+        if (comp != null) {
+            DpadAvcService.toast("启动 " + App.labelOf(pkg));
+            CmdRun.shell("am start -n " + comp);
+        } else {
+            CmdRun.shell("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1");
+        }
+    }
+
+    /** 自由窗口（windowingMode 5）：车机支持时以小窗打开 */
+    static void smallWindow(Context ctx, String nameOrPkg) {
+        String pkg = resolvePkg(ctx, nameOrPkg);
+        if (pkg == null) {
+            DpadAvcService.toast("找不到应用：" + nameOrPkg);
+            return;
+        }
+        String comp = launcherComp(ctx, pkg);
+        if (comp == null) {
+            DpadAvcService.toast("该应用不支持小窗");
+            return;
+        }
+        shell("am start --windowingMode 5 -n " + comp);
+    }
+
+    /** 投屏到副屏（display 1） */
+    static void castTo(Context ctx, String nameOrPkg) {
+        String pkg = resolvePkg(ctx, nameOrPkg);
+        if (pkg == null) {
+            DpadAvcService.toast("找不到应用：" + nameOrPkg);
+            return;
+        }
+        String comp = launcherComp(ctx, pkg);
+        if (comp == null) {
+            DpadAvcService.toast("该应用不支持投屏");
+            return;
+        }
+        shell("am start --display 1 -n " + comp);
+    }
+
+    static void forceStop(String nameOrPkg) {
+        Context ctx = App.ctx();
+        String pkg = ctx == null ? nameOrPkg : resolvePkg(ctx, nameOrPkg);
+        if (pkg == null) {
+            pkg = nameOrPkg;
+        }
+        shell("am force-stop " + pkg);
+        DpadAvcService.toast("已关闭 " + App.labelOf(pkg));
+    }
+
+    static void setEnabled(String nameOrPkg, boolean enable) {
+        Context ctx = App.ctx();
+        String pkg = ctx == null ? nameOrPkg : resolvePkg(ctx, nameOrPkg);
+        if (pkg == null) {
+            pkg = nameOrPkg;
+        }
+        shell("pm " + (enable ? "enable " : "disable-user --user 0 ") + pkg);
+        DpadAvcService.toast((enable ? "已启用 " : "已禁用 ") + App.labelOf(pkg));
+    }
+
+    static void openComponent(Context ctx, String comp) {
+        shell("am start -n " + comp);
+    }
+
+    // ---------------- 媒体 / 音量 ----------------
+
+    static void key(int code) {
+        if (code > 0) {
+            shell("input keyevent " + code);
+        }
+    }
+
+    static void volume(int percent) {
+        try {
+            AudioManager am = (AudioManager) App.ctx().getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int v = Math.round(Math.max(0, Math.min(100, percent)) * max / 100f);
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0);
+            DpadAvcService.toast("音量 " + percent + "%");
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("volume failed: " + t);
+        }
+    }
+
+    // ---------------- 系统 ----------------
+
+    static void brightness(int percent) {
+        int p = Math.max(0, Math.min(100, percent));
+        shell("settings put system screen_brightness_mode 0");
+        shell("settings put system screen_brightness " + Math.round(p * 255 / 100f));
+        DpadAvcService.toast("屏幕亮度 " + p + "%");
+    }
+
+    static void screenshot() {
+        String path = "/sdcard/Pictures/dpadavc_"
+                + new java.text.SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new java.util.Date())
+                + ".png";
+        shell("mkdir -p /sdcard/Pictures; screencap -p " + path);
+        DpadAvcService.toast("已截图 " + path);
+    }
+
+    static void screenOff() {
+        // 灭屏后按方向盘任意键可点亮（无障碍在线时按键盘事件会唤醒）
+        shell("input keyevent 26");
+    }
+
+    static void wifi(boolean on) {
+        shell("svc wifi " + (on ? "enable" : "disable"));
+        DpadAvcService.toast(on ? "WIFI 已打开" : "WIFI 已关闭");
+    }
+
+    static void adbTcp(boolean on) {
+        if (on) {
+            shell("setprop service.adb.tcp.port 5555; stop adb; start adb; setprop ctl.restart adbd");
+            DpadAvcService.toast("无线 ADB 已开启（5555）");
+        } else {
+            shell("setprop service.adb.tcp.port -1; stop adb; start adb");
+            DpadAvcService.toast("无线 ADB 已关闭");
+        }
+    }
+
+    static void immersive(boolean on) {
+        shell("settings put global policy_control "
+                + (on ? "immersive.full=*" : "null*"));
+        DpadAvcService.toast(on ? "已全屏显示" : "已退出全屏");
+    }
+
+    static void immersiveToggle() {
+        String cur = null;
+        try {
+            cur = Settings.Global.getString(App.ctx().getContentResolver(), "policy_control");
+        } catch (Throwable ignored) {
+        }
+        boolean full = cur != null && cur.contains("immersive.full=*");
+        immersive(!full);
+    }
+
+    static void navBarToggle() {
+        String cur = null;
+        try {
+            cur = Settings.Global.getString(App.ctx().getContentResolver(), "policy_control");
+        } catch (Throwable ignored) {
+        }
+        boolean hidden = cur != null && cur.contains("immersive.navigation=*");
+        shell("settings put global policy_control "
+                + (hidden ? "null*" : "immersive.navigation=*"));
+        DpadAvcService.toast(hidden ? "已显示导航栏" : "已隐藏导航栏");
+    }
+
+    static void killAll() {
+        shell("am kill-all");
+        DpadAvcService.toast("已清理后台");
+    }
+
+    static void openSettings(String action) {
+        try {
+            Intent it = new Intent(action);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            App.ctx().startActivity(it);
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("settings " + action + " failed: " + t);
+        }
+    }
+
+    static void tap(int x, int y) {
+        DpadAvcService svc = DpadAvcService.sInst;
+        if (svc != null) {
+            svc.tapAt(x, y);
+        }
+    }
+
+    static void speak(final String text) {
+        if (!KeyConfig.filled(text)) {
+            return;
+        }
+        try {
+            if (tts == null) {
+                tts = new TextToSpeech(App.ctx(), new TextToSpeech.OnInitListener() {
+                    @Override
+                    public void onInit(int status) {
+                        ttsReady = status == TextToSpeech.SUCCESS;
+                        if (ttsReady) {
+                            try {
+                                tts.setLanguage(Locale.CHINA);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                });
+            }
+            if (ttsReady) {
+                tts.speak(text, TextToSpeech.QUEUE_ADD, null, "dpadavc");
+            } else {
+                DpadAvcService.toast(text);
+            }
+        } catch (Throwable t) {
+            DpadAvcService.toast(text);
+        }
+    }
+
+    static void openUri(String uri) {
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            App.ctx().startActivity(it);
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("openUri " + uri + " failed: " + t);
+        }
+    }
+
+    /** 高德车机版导航：arg 形如 "lat,lon" 或 "lon,lat"（逗号分隔） */
+    static void amapNavi(String arg) {
+        String[] p = arg.split("[,，\\s]+");
+        if (p.length < 2) {
+            DpadAvcService.toast("需要坐标：纬度,经度");
+            return;
+        }
+        String uri = "androidamap://navi?sourceApplication=dpadavc&lat=" + p[0]
+                + "&lon=" + p[1] + "&dev=0&style=2";
+        openUri(uri);
+    }
+
+    static void shell(final String cmd) {
+        Actions.Shell.run(cmd);
+    }
+
+    static void toast(String s) {
+        DpadAvcService.toast(s);
+    }
+}

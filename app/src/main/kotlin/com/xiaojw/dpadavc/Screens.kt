@@ -1,0 +1,1143 @@
+package com.xiaojw.dpadavc
+
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import top.yukonga.miuix.kmp.basic.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import java.io.RandomAccessFile
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// ================= 首页 =================
+
+@Composable
+fun MainActivity.HomeScreenUi(s: HomeScreen) {
+    val pal = LocalPal.current
+    tick.value // 读一下：cfg 变更时整页刷新
+
+    // 运行状态
+    AppCard {
+        SectionText("运行状态")
+        val on = accessibilityOn()
+        KvRow("无障碍服务", if (on) "已连接" else "未启用", if (on) pal.ok else pal.warn)
+        KvRow("按键引擎", if (cfg.enabled) "已启用" else "已关闭", if (cfg.enabled) pal.accent else pal.sub)
+        KvRow("已配置按键", cfg.rules.size.toString() + " 个", pal.sub)
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            DpButton(if (on) "无障碍设置" else "去开启无障碍", !on, Modifier.weight(1f)) {
+                openAccessibility()
+            }
+            DpButton("按键测试", false, Modifier
+                .weight(1f)
+                .padding(start = 10.dp)) {
+                push(TestScreen())
+            }
+        }
+    }
+
+    // 引擎
+    AppCard {
+        SectionText("引擎")
+        SwitchRow("启用自定义按键", "", cfg.enabled) {
+            cfg.enabled = it
+            KeyConfig.save(this@HomeScreenUi, cfg)
+            tick.value++
+        }
+        AppDivider()
+        StepperRow("双击间隔", cfg.doubleMs, 20, 20, 800) {
+            cfg.doubleMs = it
+            KeyConfig.save(this@HomeScreenUi, cfg)
+        }
+        AppDivider()
+        StepperRow("长按阈值", cfg.longMs, 20, 200, 2000) {
+            cfg.longMs = it
+            KeyConfig.save(this@HomeScreenUi, cfg)
+        }
+    }
+
+    BuiltinCard()
+    AppearanceCard()
+    KeysCard()
+    CommandCard()
+    ToolsCard()
+    FooterText()
+}
+
+@Composable
+private fun MainActivity.accessibilityOn(): Boolean {
+    if (DpadAvcService.running()) return true
+    return try {
+        val s = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        )
+        s != null && s.contains("com.xiaojw.bydCustomKeys/")
+    } catch (t: Throwable) {
+        false
+    }
+}
+
+@Composable
+private fun MainActivity.BuiltinCard() {
+    fun save() {
+        KeyConfig.save(this, cfg)
+        tick.value++
+    }
+    AppCard {
+        SectionText("内置功能")
+        SwitchRow(
+            "360 影像切视角",
+            "影像界面里按方向盘上/下循环前视·后视，左/右直切左视·右视；关闭后这两个方向键完全还给系统",
+            cfg.avcDefault
+        ) { cfg.avcDefault = it; save() }
+        AppDivider()
+        SwitchRow(
+            "中间键改为播放/暂停",
+            "方向盘中间键出厂是静音，打开后改为播放/暂停；关闭即恢复静音",
+            cfg.midPlay
+        ) { cfg.midPlay = it; save() }
+        AppDivider()
+        SwitchRow(
+            "空调界面方向键调节",
+            "空调界面生效：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档；关闭后方向键完全还给系统",
+            cfg.acKnob
+        ) { cfg.acKnob = it; save() }
+        AppDivider()
+        SwitchRow(
+            "空调模式（全局调节）",
+            "打开后不用进空调界面，任何界面按上/下调主驾温度、左/右调风量；360 影像界面里方向键仍切视角",
+            cfg.acAny
+        ) { cfg.acAny = it; save() }
+        AppDivider()
+        SwitchRow(
+            "执行后语音播报",
+            "调节或切换后用车机语音（小迪 TTS）播报结果：温度、风量、内外循环、空调开关、驾驶模式等",
+            cfg.speakOn
+        ) { cfg.speakOn = it; save() }
+        AppDivider()
+        NavRow(
+            "中间键：" + Keys.nameOf(cfg.midKey) + "（键值 " + cfg.midKey + "）",
+            "换了车或这个键不对时，点这里按一下重新学习"
+        ) { push(LearnScreen(true)) }
+    }
+}
+
+@Composable
+private fun MainActivity.AppearanceCard() {
+    val mode = App.themeMode(this)
+    AppCard {
+        SectionText("外观")
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            val names = listOf("跟随系统", "浅色", "深色")
+            names.forEachIndexed { i, n ->
+                DpChip(
+                    n, mode == i,
+                    Modifier
+                        .weight(1f)
+                        .then(if (i > 0) Modifier.padding(start = 8.dp) else Modifier)
+                ) {
+                    if (App.themeMode(this@AppearanceCard) != i) {
+                        App.setThemeMode(this@AppearanceCard, i)
+                        dark.value = App.darkNow(this@AppearanceCard)
+                        DpadAvcService.toast("外观：$n")
+                    }
+                }
+            }
+        }
+        HintText(appearanceTip(mode), Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+    }
+}
+
+private fun MainActivity.appearanceTip(mode: Int): String {
+    if (mode != App.THEME_SYSTEM) {
+        return "当前固定为" + (if (mode == App.THEME_DARK) "深色" else "浅色") +
+            "，不受车机日夜间切换影响。"
+    }
+    val night = App.darkNow(this)
+    val src = App.nightSource()
+    val sb = StringBuilder()
+    sb.append("跟着车机日夜模式走，车机当前判为「").append(if (night) "夜间" else "日间")
+        .append("」，依据：").append(src).append("。")
+    if (src.startsWith("读不到")) {
+        sb.append("\n这台车没给出日夜信号，切日夜不会跟着变，建议直接选浅色或深色。")
+    } else {
+        sb.append("车机切日夜后本页会自动换色。")
+    }
+    return sb.toString()
+}
+
+@Composable
+private fun MainActivity.KeysCard() {
+    val pal = LocalPal.current
+    AppCard {
+        SectionText("按键映射")
+        if (cfg.rules.isEmpty()) {
+            val hint = if (cfg.avcDefault)
+                "还没有自定义按键。\n上/下/左/右方向键默认切换 360 视角，配置后以你的设置为准。"
+            else
+                "还没有自定义按键。\n360 方向键切换已关闭，所有按键保持系统原功能。"
+            RowItem {
+                Text(hint, fontSize = 13.sp, lineHeight = 18.sp, color = pal.sub.c())
+            }
+        } else {
+            val list = cfg.orderedRules()
+            list.forEachIndexed { i, r ->
+                if (i > 0) AppDivider()
+                RuleRow(r)
+            }
+        }
+        AppDivider()
+        RowItem(onClick = { push(AddKeyScreen()) }) {
+            Text(
+                "＋  添加按键", fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                color = pal.accent.c()
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainActivity.RuleRow(r: KeyConfig.Rule) {
+    val pal = LocalPal.current
+    RowItem(onClick = { push(KeyEditScreen(r.code)) }) {
+        Column(Modifier.weight(1f)) {
+            Row {
+                Text(
+                    if (r.name.isNullOrEmpty()) Keys.nameOf(r.code) else r.name!!,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.text.c()
+                )
+                Text("键值 " + r.code, fontSize = 11.sp, color = pal.muted2.c())
+            }
+            Text(
+                summary(r), modifier = Modifier.padding(top = 2.dp),
+                fontSize = 12.sp, lineHeight = 17.sp, color = pal.sub.c()
+            )
+        }
+        Text("›", modifier = Modifier.padding(start = 8.dp), fontSize = 20.sp, color = pal.muted2.c())
+    }
+}
+
+private fun MainActivity.shortLabel(action: String): String {
+    if (!KeyConfig.filled(action)) return "—"
+    if (Actions.NONE == action) return "拦截"
+    return Actions.label(action)
+}
+
+private fun MainActivity.summary(r: KeyConfig.Rule): String {
+    val sb = StringBuilder()
+    sb.append("单击 ").append(shortLabel(r.single))
+    sb.append("\n双击 ").append(shortLabel(r.dbl))
+    sb.append("　长按 ").append(shortLabel(r.lng))
+    if (KeyConfig.COND_AVC == r.cond) sb.append("\n仅 360 影像界面生效")
+    return sb.toString()
+}
+
+@Composable
+private fun MainActivity.CommandCard() {
+    AppCard {
+        SectionText("指令")
+        val n = CmdBook.load(this@CommandCard).size
+        NavRow(
+            "指令集",
+            if (n == 0) "把一串指令存成名字，按键里一句话调用" else "已有 $n 个，点进去管理"
+        ) { push(CmdSetListScreen(null)) }
+        AppDivider()
+        NavRow("指令速查表", "看看这台车能执行哪些指令、要哪些参数") {
+            push(CmdListScreen(null, null, 0))
+        }
+    }
+}
+
+@Composable
+private fun MainActivity.ToolsCard() {
+    AppCard {
+        SectionText("工具")
+        NavRow("学习新按键", "按下车机按键自动识别键值") { push(LearnScreen(false)) }
+        AppDivider()
+        NavRow("运行日志", "查看最近按键与动作记录") { push(LogScreen()) }
+        AppDivider()
+        NavRow("车控能力探测", "列出这台车 BYD SDK 支持的车控接口") { push(SdkScreen()) }
+        AppDivider()
+        NavRow("配置备份与恢复", "导出 / 导入 .json，换车重装都不丢") { push(BackupScreen()) }
+        AppDivider()
+        NavRow("清空所有映射", "恢复默认（方向键切 360 视角）") {
+            val n = cfg.rules.size
+            if (n == 0) {
+                DpadAvcService.toast("现在没有自定义映射")
+                return@NavRow
+            }
+            confirm(
+                "清空所有映射",
+                "会删掉全部 $n 个自定义按键，恢复成默认（方向键在 360 界面切视角）。\n" +
+                    "删掉之后没法撤回，要留的话先去「配置备份与恢复」导出一份。",
+                "确认清空 $n 个"
+            ) {
+                cfg.rules.clear()
+                KeyConfig.save(this@ToolsCard, cfg)
+                DpadAvcService.toast("已清空，恢复默认")
+                tick.value++
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainActivity.FooterText() {
+    val pal = LocalPal.current
+    val sb = StringBuilder()
+    sb.append("没配过的按键一律保持系统原功能，只有下面的内置功能例外，都可以关掉。")
+    sb.append(
+        if (cfg.avcDefault) "\n360 影像界面：上/下 = 前视/后视循环，左/右 = 左视/右视。"
+        else "\n360 影像界面切视角：已关闭。"
+    )
+    sb.append(
+        if (cfg.acKnob)
+            if (cfg.acAny) "\n空调模式：全局生效，上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档（360 影像界面除外）。"
+            else "\n空调界面：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档。"
+        else "\n空调方向键调节：已关闭。"
+    )
+    sb.append(if (cfg.speakOn) "\n执行后语音播报：开。" else "\n执行后语音播报：关。")
+    sb.append(if (cfg.midPlay) "\n中间键：播放/暂停。" else "\n中间键：保持系统静音。")
+    Text(
+        sb.toString(),
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+        fontSize = 12.sp, lineHeight = 17.sp, color = pal.muted.c()
+    )
+}
+
+// ================= 备份 =================
+
+@Composable
+fun MainActivity.BackupScreenUi(s: BackupScreen) {
+    val pal = LocalPal.current
+    AppCard {
+        SectionText("说明")
+        Text(
+            "备份文件把按键映射、手势指令串、内置功能开关和中间键一起打包成 .json。\n" +
+                "换车、重装、分享给别人，导入就能恢复。",
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            fontSize = 13.sp, lineHeight = 19.sp, color = pal.sub.c()
+        )
+    }
+    AppCard {
+        SectionText("备份")
+        NavRow(
+            "导出到文件",
+            "当前 " + cfg.rules.size + " 个按键 · 格式 v" + KeyConfig.API
+        ) { exportConfig() }
+        AppDivider()
+        NavRow("从文件导入", "先核对格式版本，再决定替换还是合并") { pickImport() }
+    }
+    HintText(
+        "导入时会检查文件头的格式版本：比当前模块（v" + KeyConfig.API +
+            "）新的一律拒绝，避免老版本读到不认识的字段把配置搞乱。\n" +
+            "没装文件选择器时，固定读写 Download/dpadavc-keys.json。",
+        Modifier.padding(start = 6.dp, top = 4.dp)
+    )
+}
+
+// ================= 添加按键 =================
+
+@Composable
+fun MainActivity.AddKeyScreenUi(s: AddKeyScreen) {
+    val pal = LocalPal.current
+    AppCard {
+        SectionText("学习")
+        NavRow("按下车机按键识别", "推荐：直接按一下要自定义的键") { push(LearnScreen(false)) }
+    }
+    AppCard {
+        SectionText("从列表选择")
+        Keys.presets().forEachIndexed { i, code ->
+            if (i > 0) AppDivider()
+            val used = cfg.rule(code) != null
+            RowItem(onClick = {
+                cfg.ensure(code)
+                KeyConfig.save(this@AddKeyScreenUi, cfg)
+                push(KeyEditScreen(code))
+            }) {
+                Column(Modifier.weight(1f)) {
+                    Text(Keys.nameOf(code), fontSize = 15.sp, color = pal.text.c())
+                    Text(
+                        "键值 $code" + if (used) " · 已配置" else "",
+                        fontSize = 12.sp,
+                        color = if (used) pal.accent.c() else pal.sub.c()
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ================= 学习 / 测试 / 日志 / SDK =================
+
+@Composable
+fun MainActivity.LearnScreenUi(s: LearnScreen) {
+    val pal = LocalPal.current
+    AppCard {
+        SectionText(if (s.forMid) "按下方向盘中间键" else "请按下按键")
+        Text(
+            if (s.forMid)
+                "等待按键…\n\n按一下方向盘中间那个键（出厂是静音），识别到键值后绑定为播放/暂停。"
+            else
+                "等待按键…\n\n按下车机上任意一个物理按键，" +
+                    "识别到键值后即可设置单击 / 双击 / 长按。",
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 18.dp),
+            fontSize = 15.sp, lineHeight = 23.sp, color = pal.text.c()
+        )
+    }
+    DpButton("取消", false, Modifier.padding(top = 12.dp)) {
+        KeyBus.learnMode = false
+        pop()
+    }
+}
+
+@Composable
+fun MainActivity.TestScreenUi(s: TestScreen) {
+    val pal = LocalPal.current
+    tick.value
+    AppCard {
+        SectionText("实时键值")
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+            Text(
+                if (DpadAvcService.running()) "按下车机按键，这里会显示键值…"
+                else "无障碍服务未运行，仅能捕获应用内按键。",
+                fontSize = 13.sp, color = pal.sub.c()
+            )
+            testRows.forEach { code ->
+                Row(Modifier.padding(vertical = 5.dp)) {
+                    Text(
+                        code.toString(),
+                        modifier = Modifier.defaultMinSize(minWidth = 52.dp),
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        color = pal.accent.c()
+                    )
+                    Text(
+                        Keys.nameOf(code),
+                        modifier = Modifier.padding(start = 10.dp),
+                        fontSize = 14.sp, color = pal.text.c()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MainActivity.LogScreenUi(s: LogScreen) {
+    val pal = LocalPal.current
+    var content by remember { mutableStateOf(tailLog(40)) }
+    AppCard {
+        SectionText("最近 40 行")
+        SelectionContainer {
+            Text(
+                content,
+                modifier = Modifier.padding(14.dp),
+                fontSize = 11.sp, lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                color = pal.sub.c()
+            )
+        }
+    }
+    DpButton("清空日志", false, Modifier.padding(top = 12.dp)) {
+        try {
+            RandomAccessFile(java.io.File(filesDir, "dpadavc.log"), "rw").use {
+                it.setLength(0)
+            }
+        } catch (_: Throwable) {
+        }
+        content = tailLog(40)
+    }
+}
+
+@Composable
+fun MainActivity.SdkScreenUi(s: SdkScreen) {
+    val pal = LocalPal.current
+    var txt by remember { mutableStateOf("探测中…") }
+    LaunchedEffect(Unit) {
+        val t = try {
+            BydCar.probe()
+        } catch (t: Throwable) {
+            "探测失败：$t"
+        }
+        txt = try {
+            "$t\n\n" + App.nightProbeText(this@SdkScreenUi)
+        } catch (t: Throwable) {
+            "$t\n\n■ 日夜信号读取失败：$t"
+        }
+        DpadAvcService.logStatic("---- SDK PROBE ----\n$txt")
+    }
+    AppCard {
+        SectionText("结果")
+        SelectionContainer {
+            Text(
+                txt,
+                modifier = Modifier.padding(12.dp),
+                fontSize = 11.sp, lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                color = pal.sub.c()
+            )
+        }
+    }
+    HintText(
+        "结果已同时写入运行日志。把日志发回即可按你的车型补齐车控指令。",
+        Modifier.padding(start = 6.dp, top = 10.dp)
+    )
+}
+
+// ================= 按键编辑 =================
+
+@Composable
+fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
+    val pal = LocalPal.current
+    AppCard {
+        SectionText("名称")
+        AppInput(
+            "例如 方向盘自定义键", s.draft.name ?: "",
+            { s.draft.name = it },
+            Modifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
+        )
+    }
+    AppCard {
+        SectionText("生效条件")
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            DpChip("始终生效", KeyConfig.COND_AVC != s.draft.cond) {
+                s.draft.cond = KeyConfig.COND_ANY
+            }
+            DpChip(
+                "仅 360 影像界面", KeyConfig.COND_AVC == s.draft.cond,
+                Modifier.padding(start = 10.dp)
+            ) {
+                s.draft.cond = KeyConfig.COND_AVC
+            }
+        }
+    }
+    AppCard {
+        SectionText("动作")
+        GestureRow(s, "单击", s.draft.single, 1)
+        AppDivider()
+        GestureRow(s, "双击", s.draft.dbl, 2)
+        AppDivider()
+        GestureRow(s, "长按", s.draft.lng, 3)
+    }
+    HintText(
+        "未设置的手势保持原功能：方向键在 360 影像界面里仍按默认逻辑切视角，其余键用 root 重放原键值。" +
+            "双击需等待双击间隔；长按达到阈值立即执行，抬手不触发单击。",
+        Modifier.padding(start = 6.dp, top = 4.dp)
+    )
+    DpButton("保存", true, Modifier.padding(top = 10.dp)) {
+        cfg.rules[s.code] = s.draft
+        KeyConfig.save(this@KeyEditScreenUi, cfg)
+        popRoot()
+    }
+    DpButton("删除该按键", false, Modifier.padding(top = 10.dp), textColor = pal.warn) {
+        val nm = if (s.draft.name.isNullOrEmpty()) Keys.nameOf(s.code) else s.draft.name!!
+        confirm(
+            "删除这个按键",
+            "「$nm」的三个手势会一起删掉，之后这个键恢复原车功能。\n" +
+                "要保留的话先点上面的「保存」再去导出备份。",
+            "确认删除"
+        ) {
+            cfg.rules.remove(s.code)
+            KeyConfig.save(this@KeyEditScreenUi, cfg)
+            DpadAvcService.toast("已删除「$nm」")
+            popRoot()
+        }
+    }
+}
+
+@Composable
+private fun MainActivity.GestureRow(s: KeyEditScreen, name: String, action: String, gesture: Int) {
+    val pal = LocalPal.current
+    val text = if (KeyConfig.filled(action)) {
+        Actions.label(action)
+    } else if (s.code == 87 || s.code == 88 || s.code == 291 || s.code == 292) {
+        "未设置（360 界面仍切视角）"
+    } else {
+        Actions.label("")
+    }
+    RowItem(onClick = { push(ActionPickerScreen(s, gesture)) }) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 15.sp, color = pal.text.c())
+            Text(
+                text, fontSize = 12.sp,
+                color = if (KeyConfig.filled(action) && Actions.NONE != action) pal.accent.c()
+                else pal.sub.c()
+            )
+        }
+        Text("›", fontSize = 20.sp, color = pal.muted2.c())
+    }
+}
+
+// ================= 动作选择 =================
+
+@Composable
+fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
+    AppCard {
+        SectionText("基础")
+        PickRow("未设置（保持原功能）", "由 root 重放原键值") { applyAction(s.edit, s.gesture, "") }
+        AppDivider()
+        PickRow("拦截（无动作）", "吞掉该手势，系统不响应") { applyAction(s.edit, s.gesture, Actions.NONE) }
+    }
+    AppCard {
+        SectionText("360 影像")
+        PickRow("切换固定视角", "前视 / 后视 / 左视 / 右视 / 广角 / 3D") {
+            push(ViewPickerScreen(s.edit, s.gesture))
+        }
+        AppDivider()
+        PickRow("前视循环", "前视 2D ⇄ 前广角") { applyAction(s.edit, s.gesture, "avccycle:front") }
+        AppDivider()
+        PickRow("后视循环", "后视 2D ⇄ 后广角") { applyAction(s.edit, s.gesture, "avccycle:rear") }
+    }
+    AppCard {
+        SectionText("指令")
+        PickRow("配置指令", "从列表里选，带参数的直接选值，不用敲语法") {
+            val cur = when (s.gesture) {
+                1 -> s.edit.draft.single
+                2 -> s.edit.draft.dbl
+                else -> s.edit.draft.lng
+            }
+            val pre = if ("cmd" == Actions.typeOf(cur)) Actions.argOf(cur) else ""
+            push(KeyCmdScreen(s.edit, s.gesture, pre))
+        }
+        AppDivider()
+        PickRow("直接选用指令", "不编辑，直接把一条指令挂到这个手势上") {
+            push(CmdListScreen(null, s.edit, s.gesture))
+        }
+        AppDivider()
+        PickRow("引用指令集", "直接把这个手势挂到某个指令集上") {
+            push(CmdSetListScreen { cmd -> applyAction(s.edit, s.gesture, "cmd:$cmd") })
+        }
+    }
+    AppCard {
+        SectionText("系统")
+        PickRow("全局动作", "返回 / 主页 / 最近任务 / 通知栏 …") {
+            push(GlobalPickerScreen(s.edit, s.gesture))
+        }
+        AppDivider()
+        PickRow("启动应用", "从已安装应用里选，可搜索") {
+            showAppChooser("启动应用", false) { pkg, _ ->
+                applyAction(s.edit, s.gesture, "app:$pkg")
+            }
+        }
+        AppDivider()
+        PickRow("打开指定界面", "先从应用里选包名，再补类名") {
+            push(InputScreen(s.edit, s.gesture, "打开指定界面", "act:",
+                "com.byd.avc/com.byd.avc.MainActivity", true))
+        }
+        AppDivider()
+        PickRow("重放原按键", "由 root 注入原键值，保留系统功能") {
+            applyAction(s.edit, s.gesture, "orig")
+        }
+    }
+    AppCard {
+        SectionText("高级")
+        PickRow("发送广播", "动作 | 额外参数=整数") {
+            push(
+                InputScreen(
+                    s.edit, s.gesture, "发送广播", "bc:",
+                    "android.intent.action.AUTO_VIDEO_BUTTON|android.intent.extra.KEY_EVENT=3001",
+                    false
+                )
+            )
+        }
+        AppDivider()
+        PickRow("注入按键", "键值（root）") {
+            push(InputScreen(s.edit, s.gesture, "注入按键", "key:", "24", false))
+        }
+        AppDivider()
+        PickRow("执行命令", "root shell") {
+            push(InputScreen(s.edit, s.gesture, "执行命令", "sh:", "input keyevent 3", false))
+        }
+        AppDivider()
+        PickRow("打开链接", "http:// 或 scheme") {
+            push(InputScreen(s.edit, s.gesture, "打开链接", "url:", "https://", false))
+        }
+        AppDivider()
+        PickRow("提示文字", "弹出一个 Toast") {
+            push(InputScreen(s.edit, s.gesture, "提示文字", "toast:", "已执行", false))
+        }
+    }
+}
+
+// ================= 视角 / 全局动作 =================
+
+@Composable
+fun MainActivity.ViewPickerUi(s: ViewPickerScreen) {
+    AppCard {
+        SectionText("360 视角")
+        Keys.views().forEachIndexed { i, v ->
+            if (i > 0) AppDivider()
+            PickRow(v.label, "视角码 " + v.code) {
+                applyAction(s.edit, s.gesture, "avc:" + v.code)
+            }
+        }
+    }
+    DpButton("自定义视角码", false, Modifier.padding(top = 12.dp)) {
+        push(InputScreen(s.edit, s.gesture, "视角码", "avc:", "3001", false))
+    }
+}
+
+@Composable
+fun MainActivity.GlobalPickerUi(s: GlobalPickerScreen) {
+    AppCard {
+        SectionText("系统动作")
+        Keys.GLOBAL.forEachIndexed { i, g ->
+            if (i > 0) AppDivider()
+            PickRow(g[1], "g:" + g[0]) {
+                applyAction(s.edit, s.gesture, "g:" + g[0])
+            }
+        }
+    }
+}
+
+// ================= 参数输入页 =================
+
+@Composable
+fun MainActivity.InputScreenUi(s: InputScreen) {
+    AppCard {
+        SectionText("参数")
+        AppInput(
+            s.hint, s.text, { s.text = it },
+            Modifier.padding(start = 6.dp, end = 6.dp, bottom = 10.dp)
+        )
+        if (s.pickPkg) {
+            PickRow("从已安装应用选择", "选完只填包名，类名在后面补 /类名") {
+                showAppChooser("选择应用", true) { pkg, _ ->
+                    s.text = "$pkg/"
+                }
+            }
+        }
+    }
+    DpButton("确定", true, Modifier.padding(top = 12.dp)) {
+        val v = s.text.trim()
+        if (v.isNotEmpty()) applyAction(s.edit, s.gesture, s.prefix + v)
+    }
+}
+
+// ================= 指令构建页 =================
+
+@Composable
+fun MainActivity.CmdBuildScreenUi(s: CmdBuildScreen) {
+    val pal = LocalPal.current
+    // 子类自己的头部（指令集名称）
+    if (s is SetCmdScreen) {
+        AppCard {
+            SectionText("名称")
+            AppInput("比如「回家模式」", s.nameDraft, { s.nameDraft = it })
+            HintText(
+                "起个好记的名字，之后在任意按键的指令里点「引用指令集」就能一句话调用。",
+                Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)
+            )
+        }
+    }
+
+    AppCard {
+        SectionText("执行顺序")
+        val steps = s.steps()
+        if (steps.isEmpty()) {
+            Text(
+                "还没有内容。点下面「＋ 添加指令」，从列表里挑，参数也都是选的，不用记语法。",
+                modifier = Modifier.padding(14.dp),
+                fontSize = 13.sp, lineHeight = 18.sp, color = pal.sub.c()
+            )
+        } else {
+            steps.forEachIndexed { i, text ->
+                if (i > 0) AppDivider()
+                StepRow(s, i, text)
+            }
+        }
+    }
+    DpButton("＋ 添加指令", true, Modifier.padding(top = 10.dp, bottom = 12.dp)) {
+        push(CmdListScreen(s, null, 0))
+    }
+
+    AppCard {
+        SectionText("再加点花样")
+        NavRow("双指令切换", "两段指令轮流执行，按一次换一个") { push(PairScreen(s)) }
+        AppDivider()
+        NavRow("引用指令集", "把存好的一串指令当一条用") { push(CmdSetListScreen(s)) }
+        AppDivider()
+        NavRow("插入延迟", "等一会再执行后面的指令") {
+            showDelaySheet { sec -> s.insert("延迟:$sec") }
+        }
+        AppDivider()
+        NavRow("清空重来", "把上面的内容全部去掉") {
+            val n = s.steps().size
+            if (n == 0) {
+                DpadAvcService.toast("现在还没有指令")
+                return@NavRow
+            }
+            confirm(
+                "清空重来",
+                "会把当前 $n 条指令全部去掉，从空白开始。\n" +
+                    "只影响这一处编辑，不保存就还是原来的配置。",
+                "确认清空 $n 条"
+            ) {
+                s.draft = ""
+            }
+        }
+    }
+
+    AppCard {
+        RowItem(onClick = { s.manualOpen = !s.manualOpen }) {
+            Text(
+                "手动编辑（高级）", modifier = Modifier.weight(1f),
+                fontSize = 15.sp,
+                color = if (s.manualOpen) pal.text.c() else pal.sub.c()
+            )
+            Text(if (s.manualOpen) "收起" else "展开", fontSize = 13.sp, color = pal.accent.c())
+        }
+        if (s.manualOpen) {
+            AppDivider()
+            AppInput(
+                "多条用 ▶ 或换行分隔", s.draft, { s.draft = it },
+                Modifier.padding(6.dp), singleLine = false, minLines = 3
+            )
+            HintText(
+                "▶ 依次执行；@ 前后两段轮流；延迟:2 停 2 秒；指令集:名称 引用命名指令集。",
+                Modifier.padding(start = 6.dp, top = 8.dp, bottom = 8.dp)
+            )
+        }
+    }
+
+    Row(Modifier.padding(top = 12.dp)) {
+        DpButton("试一下", false, Modifier.weight(1f)) {
+            if (s.draft.trim().isEmpty()) {
+                DpadAvcService.toast("还没有指令")
+                return@DpButton
+            }
+            Cmd.run(this@CmdBuildScreenUi, s.draft)
+            DpadAvcService.toast("已执行一次")
+        }
+        DpButton("保存", true, Modifier
+            .weight(1f)
+            .padding(start = 10.dp)) {
+            val t = s.draft.trim()
+            if (t.isEmpty() && !s.allowEmpty()) {
+                DpadAvcService.toast("先添加一条指令")
+                return@DpButton
+            }
+            if (!s.precheck()) return@DpButton
+            s.onSave(this@CmdBuildScreenUi, t)
+        }
+    }
+}
+
+@Composable
+private fun MainActivity.StepRow(s: CmdBuildScreen, idx: Int, text: String) {
+    val pal = LocalPal.current
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) {
+        if (armed) {
+            kotlinx.coroutines.delay(2500)
+            if (armed) armed = false
+        }
+    }
+    RowItem {
+        Text(
+            (idx + 1).toString(),
+            modifier = Modifier.defaultMinSize(minWidth = 26.dp),
+            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.accent.c()
+        )
+        Column(Modifier.weight(1f)) {
+            val at = text.indexOf('@')
+            if (at > 0 && at < text.length - 1) {
+                Text(text.substring(0, at).trim(), fontSize = 15.sp, color = pal.text.c())
+                Text(
+                    "⇄ 轮流执行",
+                    modifier = Modifier.padding(vertical = 2.dp),
+                    fontSize = 12.sp, color = pal.accent.c()
+                )
+                Text(text.substring(at + 1).trim(), fontSize = 15.sp, color = pal.text.c())
+            } else {
+                Text(text, fontSize = 15.sp, color = pal.text.c())
+            }
+        }
+        Text(
+            if (armed) "确认" else "✕",
+            modifier = Modifier
+                .defaultMinSize(minWidth = 54.dp)
+                .clickableNoRipple {
+                    if (!armed) {
+                        armed = true
+                    } else {
+                        val list = s.steps().toMutableList()
+                        if (idx < list.size) {
+                            list.removeAt(idx)
+                            s.setSteps(list)
+                        }
+                    }
+                }
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            fontSize = 15.sp,
+            color = if (armed) pal.warn.c() else pal.muted.c()
+        )
+    }
+}
+
+@Composable
+private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    return this.clickable(
+        interactionSource = interaction,
+        indication = null,
+        onClick = onClick
+    )
+}
+
+// ================= 双指令切换 =================
+
+@Composable
+fun MainActivity.PairScreenUi(s: PairScreen) {
+    val pal = LocalPal.current
+    HintText(
+        "两段指令绑成一条：第一次执行上面那段，再执行就换下面那段，来回交替。",
+        Modifier.padding(start = 6.dp, top = 2.dp, bottom = 8.dp)
+    )
+    SegCard("第一段", s.a) { s.a = it }
+    SegCard("第二段", s.b) { s.b = it }
+    AppCard {
+        SectionText("效果")
+        val ready = s.a.isNotEmpty() && s.b.isNotEmpty()
+        Text(
+            preview(s.a) + "\n\n⇄ 再按一次\n\n" + preview(s.b),
+            modifier = Modifier.padding(start = 14.dp, top = 6.dp, end = 14.dp, bottom = 14.dp),
+            fontSize = 14.sp, lineHeight = 21.sp,
+            color = if (ready) pal.text.c() else pal.sub.c()
+        )
+    }
+    DpButton("加入指令串", true, Modifier.padding(top = 12.dp)) {
+        if (s.a.isEmpty() || s.b.isEmpty()) {
+            DpadAvcService.toast("两段都要先选好")
+            return@DpButton
+        }
+        s.owner.insert(s.a + "@" + s.b)
+        pop()
+    }
+}
+
+private fun preview(p: String) = if (p.isEmpty()) "（还没选）" else p.replace("\n", "  ▶  ")
+
+@Composable
+private fun MainActivity.SegCard(label: String, value: String, sink: (String) -> Unit) {
+    val pal = LocalPal.current
+    AppCard {
+        SectionText(label)
+        RowItem(onClick = {
+            push(SubCmdScreen(label, value) { cmd -> sink(cmd) })
+        }) {
+            Column(Modifier.weight(1f)) {
+                val empty = value.isEmpty()
+                Text(
+                    if (empty) "点这里选择这一段要执行的指令" else value.replace("\n", "  ▶  "),
+                    fontSize = 15.sp,
+                    color = if (empty) pal.sub.c() else pal.text.c()
+                )
+                if (!empty) {
+                    Text("点一下重新选", fontSize = 12.sp, color = pal.muted.c())
+                }
+            }
+            Text("›", fontSize = 20.sp, color = pal.muted2.c())
+        }
+    }
+}
+
+// ================= 指令速查 / 选择指令 =================
+
+@Composable
+fun MainActivity.CmdListScreenUi(s: CmdListScreen) {
+    val pal = LocalPal.current
+    val groups = CmdLib.groups().filter { it != "不可用" }
+    if (groups.isEmpty()) return
+    if (s.groupIdx < 0 || s.groupIdx >= groups.size) s.groupIdx = 0
+
+    // 分类 tab 吸顶（不随内容滚动）；切分类不重建页面，滚动位置自然保留
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(bottom = 4.dp)
+    ) {
+        groups.forEachIndexed { idx, g ->
+            DpChip(g, idx == s.groupIdx, Modifier.padding(end = 8.dp)) {
+                if (idx != s.groupIdx) s.groupIdx = idx
+            }
+        }
+    }
+
+    val group = groups[s.groupIdx]
+    AppCard {
+        SectionText(group)
+        CmdLib.byGroup(group).forEachIndexed { i, it ->
+            if (i > 0) AppDivider()
+            RowItem(onClick = { pickCmdItem(s, it) }) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        it.cmd, fontSize = 15.sp,
+                        color = if (it.ok) pal.text.c() else pal.muted.c()
+                    )
+                    Text(it.desc, fontSize = 12.sp, color = pal.sub.c())
+                }
+                Text(
+                    when {
+                        s.readOnly() -> "查看"
+                        !it.ok -> "不支持"
+                        it.kind == CmdLib.K_NUM -> "数值"
+                        it.kind == CmdLib.K_ENUM -> "选值"
+                        it.kind == CmdLib.K_TEXT ->
+                            if (CmdLib.isAppArg(it.prefix)) "选应用" else "填写"
+                        it.kind == CmdLib.K_SWITCH -> "开关"
+                        else -> "添加"
+                    },
+                    fontSize = 12.sp,
+                    color = if (it.ok) pal.accent.c() else pal.muted.c()
+                )
+            }
+        }
+    }
+
+    if (s.sink != null) {
+        DpButton("返回", false, Modifier.padding(top = 12.dp)) { pop() }
+    }
+    HintText(
+        if (s.readOnly())
+            "这里只是看这台车能执行哪些指令；标「数值 / 选值 / 填写 / 开关」的，选的时候会让你填参数。"
+        else
+            "点一条就加进去并返回上一页；要加好几条，回到上一页再点一次「＋ 添加指令」。",
+        Modifier.padding(start = 6.dp, top = 10.dp)
+    )
+}
+
+private fun MainActivity.pickCmdItem(s: CmdListScreen, it: CmdLib.Item) {
+    if (!it.ok || s.readOnly()) {
+        DpadAvcService.toast(it.desc)
+        return
+    }
+    when (it.kind) {
+        CmdLib.K_NONE -> deliverCmd(s, it.cmd)
+        CmdLib.K_ENUM -> showEnumSheet(it.prefix.replace(":", "") + " 选一个", it.opts.toList()) { o ->
+            deliverCmd(s, it.prefix + o)
+        }
+        CmdLib.K_NUM -> showNumberSheet(it.prefix.replace(":", "") + " 设多少", it) { v ->
+            deliverCmd(s, it.prefix + v)
+        }
+        CmdLib.K_TEXT -> {
+            if (CmdLib.isAppArg(it.prefix)) {
+                val hidden = "禁用:" == it.prefix || "启用:" == it.prefix
+                showAppChooser(it.prefix.replace(":", ""), hidden) { pkg, _ ->
+                    deliverCmd(s, it.prefix + pkg)
+                }
+            } else {
+                val sample =
+                    if (it.cmd.length > it.prefix.length) it.cmd.substring(it.prefix.length) else ""
+                showTextSheet(it.prefix, sample) { v -> deliverCmd(s, it.prefix + v) }
+            }
+        }
+        CmdLib.K_SWITCH -> showSwitchSheet { cmd -> deliverCmd(s, cmd) }
+    }
+}
+
+private fun MainActivity.deliverCmd(s: CmdListScreen, cmd: String) {
+    val sink = s.sink
+    if (sink != null) {
+        sink.append(cmd)
+        val brief = if (cmd.length > 18) cmd.substring(0, 18) + "…" else cmd
+        DpadAvcService.toast("已加：$brief")
+        pop()
+    } else if (s.edit != null) {
+        applyAction(s.edit, s.gesture, "cmd:$cmd")
+    }
+}
+
+// ================= 指令集 =================
+
+@Composable
+fun MainActivity.CmdSetListScreenUi(s: CmdSetListScreen) {
+    val pal = LocalPal.current
+    tick.value
+    val sets = CmdBook.load(this)
+    if (s.sink == null) {
+        DpButton("＋ 新建指令集", true, Modifier.padding(top = 12.dp)) {
+            push(SetCmdScreen(null))
+        }
+    }
+    AppCard {
+        SectionText(if (s.sink == null) "已保存" else "点一个加进指令串")
+        if (sets.isEmpty()) {
+            Text(
+                if (s.sink == null)
+                    "还没有指令集。新建一个，把常用的几条指令打包，起个好记的名字。"
+                else
+                    "还没有指令集。先去首页「指令 → 指令集」建一个。",
+                modifier = Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp),
+                fontSize = 13.sp, lineHeight = 18.sp, color = pal.sub.c()
+            )
+        } else {
+            sets.forEachIndexed { i, st ->
+                if (i > 0) AppDivider()
+                var body = (st.body ?: "").trim().replace("\n", " ▶ ")
+                if (body.length > 34) body = body.substring(0, 34) + "…"
+                val name = st.name
+                RowItem(
+                    onClick = {
+                        if (s.sink != null) {
+                            s.sink.insert("指令集:$name")
+                            // 引用完回上一级；如果 sink 自己跳了页（回编辑页）就不重复退
+                            if (stack.isNotEmpty() && stack.last() === s) pop()
+                        } else {
+                            push(SetCmdScreen(st))
+                        }
+                    },
+                    onLongClick = if (s.sink == null) {
+                        {
+                            confirm(
+                                "删除指令集",
+                                "「$name」里存的一串指令会一起删掉。\n" +
+                                    "有按键引用了它的话，那些按键会变成未设置。",
+                                "确认删除"
+                            ) {
+                                val all = CmdBook.load(this@CmdSetListScreenUi).toMutableList()
+                                all.removeAll { it.name == name }
+                                CmdBook.save(this@CmdSetListScreenUi, all)
+                                DpadAvcService.toast("已删除「$name」")
+                                tick.value++
+                            }
+                        }
+                    } else null
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(st.name, fontSize = 15.sp, color = pal.text.c())
+                        Text(
+                            if (body.isEmpty()) "（空）" else body,
+                            fontSize = 12.sp, color = pal.sub.c()
+                        )
+                    }
+                    Text(
+                        if (s.sink == null) "›" else "引用",
+                        fontSize = 15.sp,
+                        color = if (s.sink == null) pal.muted2.c() else pal.accent.c()
+                    )
+                }
+            }
+        }
+    }
+    if (s.sink == null) {
+        HintText("点进去可以改名称和内容，长按直接删除。", Modifier.padding(start = 6.dp, top = 10.dp))
+    }
+}

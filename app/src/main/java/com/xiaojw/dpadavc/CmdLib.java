@@ -1,0 +1,262 @@
+package com.xiaojw.dpadavc;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 指令目录：既是指令选择器的数据源，也用于区分「不支持」与「拼错」。
+ *
+ * 每条指令带参数规格（kind），界面据此弹出枚举选择 / 数值滑杆 / 文本输入，
+ * 用户不需要手敲语法。prefix 是拼接时保留的固定部分。
+ */
+public final class CmdLib {
+
+    public static final int K_NONE = 0;
+    public static final int K_ENUM = 1;
+    public static final int K_NUM = 2;
+    public static final int K_TEXT = 3;
+    /** 二级选择：先选车控开关名，再选开/关 */
+    public static final int K_SWITCH = 4;
+
+    public static final class Item {
+        public final String group;
+        public final String cmd;
+        public final String prefix;
+        public final String desc;
+        public final boolean ok;
+        public final int kind;
+        public final String[] opts;
+        public final int min;
+        public final int max;
+        public final int step;
+        public final int def;
+        public final String unit;
+
+        Item(String group, String cmd, String prefix, String desc, boolean ok, int kind,
+             String[] opts, int min, int max, int step, int def, String unit) {
+            this.group = group;
+            this.cmd = cmd;
+            this.prefix = prefix;
+            this.desc = desc;
+            this.ok = ok;
+            this.kind = kind;
+            this.opts = opts;
+            this.min = min;
+            this.max = max;
+            this.step = step;
+            this.def = def;
+            this.unit = unit;
+        }
+    }
+
+    private static final List<Item> LIST = new ArrayList<Item>();
+
+    private static Item no(String g, String c, String d, boolean ok) {
+        LIST.add(new Item(g, c, c, d, ok, K_NONE, null, 0, 0, 0, 0, ""));
+        return LIST.get(LIST.size() - 1);
+    }
+
+    private static void en(String g, String prefix, String d, boolean ok, String... opts) {
+        LIST.add(new Item(g, prefix + opts[0], prefix, d, ok, K_ENUM, opts, 0, 0, 0, 0, ""));
+    }
+
+    private static void num(String g, String prefix, String d, boolean ok,
+                            int min, int max, int step, int def, String unit) {
+        LIST.add(new Item(g, prefix + def, prefix, d, ok, K_NUM, null, min, max, step, def, unit));
+    }
+
+    /** 参数是「包名 / 应用名」的指令：界面改成从已装应用里选，不用手打包名 */
+    public static boolean isAppArg(String prefix) {
+        if (prefix == null) {
+            return false;
+        }
+        return "启动应用:".equals(prefix) || "强制关闭:".equals(prefix) || "画中画:".equals(prefix)
+                || "投屏:".equals(prefix) || "禁用:".equals(prefix) || "启用:".equals(prefix);
+    }
+
+    private static void txt(String g, String prefix, String d, String sample, boolean ok) {
+        LIST.add(new Item(g, prefix + sample, prefix, d, ok, K_TEXT, null, 0, 0, 0, 0, ""));
+    }
+
+    static {
+        final String V = "360 影像";
+        no(V, "360前视角", "前视 2D", true);
+        no(V, "360后视角", "后视 2D", true);
+        no(V, "360左视角", "左视 2D", true);
+        no(V, "360右视角", "右视 2D", true);
+        no(V, "360前广角", "前广角 / 左右鱼眼", true);
+        no(V, "360后广角", "后广角 / 四角度鱼眼", true);
+        no(V, "安全环顾", "进 3D 后绕车切换一周", true);
+        no(V, "启动360", "调出全景影像", true);
+        no(V, "关摄像头", "退出全景界面", true);
+        num(V, "摄像头", "0 前 / 1 后 / 2 左 / 3 右", true, 0, 3, 1, 0, "");
+
+        final String C = "车控·设置";
+        num(C, "SOC:", "保电目标点（混动）", true, 15, 70, 1, 25, "%");
+        en(C, "能量回馈:", "松电门后的回收强度", true, "标准", "较大");
+        en(C, "转向助力:", "方向盘手感", true, "舒适", "运动");
+        en(C, "车控:开锁方式=", "解锁范围", true, "四门", "仅驾驶员");
+        num(C, "车控:回家照明=", "0 表示关闭", true, 0, 60, 10, 10, "秒");
+        num(C, "车控:离家照明=", "0 表示关闭", true, 0, 60, 10, 10, "秒");
+        LIST.add(new Item(C, "车控:锁车升窗=开", "车控:", "锁车自动关窗等 18 个开关",
+                true, K_SWITCH, null, 0, 0, 0, 0, ""));
+
+        final String P = "车控·动作";
+        no(P, "一键开窗", "四门车窗降到最低（实验）", true);
+        no(P, "一键关窗", "四门车窗全部关闭（实验）", true);
+        no(P, "打开天窗", "天窗开到最大（实验）", true);
+        no(P, "关闭天窗", "关闭天窗（实验）", true);
+        no(P, "天窗透气", "天窗开一条缝（实验）", true);
+        no(P, "开遮阳帘", "遮阳帘收起（实验）", true);
+        no(P, "关遮阳帘", "遮阳帘展开（实验）", true);
+        no(P, "开氛围灯", "氛围灯亮起（实验）", true);
+        no(P, "关氛围灯", "氛围灯关闭（实验）", true);
+        en(P, "氛围灯色:", "颜色档位（实验）", true, "1", "2", "3", "4", "5", "6", "7");
+        num(P, "氛围灯亮度:", "亮度档位（实验）", true, 0, 10, 1, 5, "");
+        no(P, "运动模式", "整车运行模式（实验）", true);
+        no(P, "正常模式", "整车运行模式（实验）", true);
+        no(P, "经济模式", "整车运行模式（实验）", true);
+
+        final String U = "界面";
+        no(U, "返回", "系统返回", true);
+        no(U, "回到主页", "回桌面", true);
+        no(U, "最近任务", "任务列表", true);
+        no(U, "通知栏", "下拉通知", true);
+        no(U, "快捷设置", "快捷开关面板", true);
+        no(U, "分屏", "分屏", true);
+        no(U, "全屏显示", "隐藏状态栏与导航栏", true);
+        no(U, "退出全屏", "恢复状态栏与导航栏", true);
+        no(U, "导航栏开关", "显示/隐藏底部导航栏", true);
+        no(U, "空调面板", "打开空调界面", true);
+        no(U, "智能助理", "唤起语音助手", true);
+        no(U, "无障碍设置", "打开无障碍设置页", true);
+        no(U, "ADB设置", "打开开发者选项", true);
+        no(U, "开ADB", "打开无线 ADB 5555", true);
+        no(U, "关ADB", "关闭无线 ADB", true);
+
+        final String A = "应用";
+        txt(A, "启动应用:", "包名或应用名", "微信", true);
+        txt(A, "强制关闭:", "强停应用", "微信", true);
+        txt(A, "画中画:", "以自由小窗打开", "微信", true);
+        txt(A, "投屏:", "投到副屏", "微信", true);
+        txt(A, "禁用:", "停用应用", "包名", true);
+        txt(A, "启用:", "恢复应用", "包名", true);
+        no(A, "退出导航", "关闭高德车机版", true);
+
+        final String M = "媒体";
+        no(M, "上一曲", "媒体上一曲", true);
+        no(M, "下一曲", "媒体下一曲", true);
+        no(M, "播放", "播放", true);
+        no(M, "暂停", "暂停", true);
+        num(M, "音量:", "系统音量百分比", true, 0, 100, 5, 40, "%");
+        no(M, "静音", "静音", true);
+
+        final String S = "系统";
+        no(S, "截图", "保存到 /sdcard/Pictures", true);
+        no(S, "灭屏", "关闭屏幕，按键可唤醒", true);
+        num(S, "屏幕亮度:", "背光百分比", true, 0, 100, 5, 50, "%");
+        no(S, "开WIFI", "打开无线网络", true);
+        no(S, "关WIFI", "关闭无线网络", true);
+        no(S, "清理加速", "结束后台进程", true);
+        txt(S, "提示:", "弹出 Toast", "已执行", true);
+        txt(S, "语音:", "小迪 TTS 播报", "到家了", true);
+
+        final String AC = "空调";
+        no(AC, "空调开", "开启空调", true);
+        no(AC, "空调关", "关闭空调", true);
+        no(AC, "空调开关", "按当前状态切换", true);
+        no(AC, "后空调开", "后排空调开", true);
+        no(AC, "后空调关", "后排空调关", true);
+        num(AC, "温度:", "主驾温度", true, 17, 33, 1, 24, "℃");
+        num(AC, "风量:", "风量档位", true, 1, 7, 1, 3, "档");
+        no(AC, "内外循环", "按当前状态切换", true);
+        no(AC, "内循环", "内循环", true);
+        no(AC, "外循环", "外循环", true);
+        no(AC, "自动空调", "切到 AUTO", true);
+        no(AC, "分控开", "双温区独立", true);
+        no(AC, "分控关", "取消双温区", true);
+        no(AC, "前除霜", "按当前状态切换", true);
+        no(AC, "后除霜", "按当前状态切换", true);
+        no(AC, "通风", "驻车通风", true);
+        no(AC, "静默吹脸", "出风模式", true);
+        no(AC, "静默吹脚", "出风模式", true);
+        no(AC, "静默吹玻璃", "出风模式", true);
+        no(AC, "静默吹脸吹脚", "出风模式", true);
+        no(AC, "静默吹脸吹玻璃", "出风模式", true);
+
+        final String G = "语法";
+        no(G, "空白指令", "什么都不做，用于占位", true);
+        txt(G, "变量:", "给智能场景用的变量", "模式=1", true);
+        txt(G, "SHELL:", "root 执行命令", "input keyevent 3", true);
+        txt(G, "点击:", "模拟点击坐标", "500x300", true);
+
+        final String N = "不可用";
+        no(N, "仪表亮度:10", "仪表亮度未开放", false);
+        no(N, "座椅加热", "座椅由座椅域私有接口控制", false);
+        no(N, "座椅通风", "座椅由座椅域私有接口控制", false);
+        no(N, "开后备箱", "尾门开关是开关量设置，非动作", false);
+    }
+
+    private static List<Item> CACHE;
+    private static Set<String> KNOWN;
+    private static List<String> GROUPS;
+
+    public static synchronized List<Item> items() {
+        return LIST;
+    }
+
+    public static synchronized List<String> groups() {
+        if (GROUPS == null) {
+            LinkedHashSet<String> set = new LinkedHashSet<String>();
+            for (Item it : LIST) {
+                set.add(it.group);
+            }
+            GROUPS = new ArrayList<String>(set);
+        }
+        return GROUPS;
+    }
+
+    public static synchronized List<Item> byGroup(String group) {
+        List<Item> out = new ArrayList<Item>();
+        for (Item it : LIST) {
+            if (it.group.equals(group)) {
+                out.add(it);
+            }
+        }
+        return out;
+    }
+
+    /** 是否是已知指令名（用于把「不支持」和「拼错」区分开） */
+    public static synchronized boolean known(String cmd) {
+        if (KNOWN == null) {
+            Set<String> s = new HashSet<String>();
+            for (Item it : items()) {
+                String c = it.cmd;
+                int i = c.indexOf(':');
+                if (i > 0) {
+                    c = c.substring(0, i);
+                }
+                s.add(c);
+            }
+            s.addAll(Arrays.asList("蓝牙", "车载蓝牙", "双闪", "雨刮", "后视镜折叠",
+                    "座椅按摩", "打开天窗", "关闭天窗", "仅关天窗",
+                    "开室内灯", "关室内灯", "开无线充", "关无线充",
+                    "引擎模拟开", "引擎模拟关", "打开缓降", "关闭缓降", "开后备箱", "关后备箱",
+                    "最大回馈", "标准回馈", "强制保电", "智能保电",
+                    "左前开", "左前关", "右前开", "右前关", "左后开", "左后关",
+                    "右后开", "右后关", "主驾通风", "副驾通风", "主驾加热", "副驾加热",
+                    "左前按摩开", "左前按摩关", "右前按摩开", "右前按摩关",
+                    "关闭座椅", "里程1清零", "里程2清零", "仪表亮度:10",
+                    "车外语音", "音效", "MQTT", "车模", "左右对调", "双画对调",
+                    "报表统计", "聊天室", "在线壁纸管理", "壁纸库", "智能场景", "桌面律动",
+                    "悬浮显示切换", "画中画显示切换", "投屏悬浮切换", "显示悬浮地图",
+                    "隐藏悬浮地图", "关闭画中画", "强关画中画", "画中画回家", "画中画上班"));
+            KNOWN = s;
+        }
+        return KNOWN.contains(cmd);
+    }
+}

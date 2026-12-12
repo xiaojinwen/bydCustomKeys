@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  启动瞬间的窗口底色（Activity 起来后由 paintChrome() 换成当前主题色）。
+  这里给浅色、values-night 里给深色，这样「跟随系统」的用户点开不会先闪一下黑。
+-->
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#F2F4F7</item>
+        <item name="android:colorBackground">#F2F4F7</item>
+        <item name="android:statusBarColor">#F2F4F7</item>
+        <item name="android:navigationBarColor">#F2F4F7</item>
+        <item name="android:colorAccent">#3482FF</item>
+        <item name="android:textColorPrimary">#171A1F</item>
+        <item name="android:textColorSecondary">#5F6975</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

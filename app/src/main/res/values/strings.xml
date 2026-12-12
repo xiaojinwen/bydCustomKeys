@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">方向盘按键助手</string>
+    <string name="accessibility_desc">读取方向盘/中控物理按键，按自定义规则执行动作：单击、双击、长按可分别配置。默认保留 360 影像视角切换（上=前视循环、下=后视循环、左=左视、右=右视），打开本应用的配置界面可自定义任意按键。</string>
+</resources>
