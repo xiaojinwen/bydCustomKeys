@@ -15,6 +15,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,51 +33,58 @@ fun MainActivity.HomeScreenUi(s: HomeScreen) {
     val pal = LocalPal.current
     tick.value // 读一下：cfg 变更时整页刷新
 
-    // 运行状态
-    AppCard {
-        SectionText("运行状态")
-        val on = accessibilityOn()
-        KvRow("无障碍服务", if (on) "已连接" else "未启用", if (on) pal.ok else pal.warn)
-        KvRow("按键引擎", if (cfg.enabled) "已启用" else "已关闭", if (cfg.enabled) pal.accent else pal.sub)
-        KvRow("已配置按键", cfg.rules.size.toString() + " 个", pal.sub)
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            DpButton(if (on) "无障碍设置" else "去开启无障碍", !on, Modifier.weight(1f)) {
-                openAccessibility()
+    // ★ key(tick)：cfg 是普通 Java 字段（非 Compose 状态），下面的卡片是无参扩展
+    //   Composable / 记忆化 lambda，会被强跳过（strong skipping 按 receiver 实例
+    //   记忆化），导致改了 cfg 也不刷新；用 key 包住让 tick 变化时整棵卡片树强制重建。
+    key(tick.intValue) {
+        // 运行状态
+        AppCard {
+            SectionText("运行状态")
+            val on = accessibilityOn()
+            KvRow("无障碍服务", if (on) "已连接" else "未启用", if (on) pal.ok else pal.warn)
+            KvRow("按键引擎", if (cfg.enabled) "已启用" else "已关闭", if (cfg.enabled) pal.accent else pal.sub)
+            KvRow("已配置按键", cfg.rules.size.toString() + " 个", pal.sub)
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                DpButton(if (on) "无障碍设置" else "去开启无障碍", !on, Modifier.weight(1f)) {
+                    openAccessibility()
+                }
+                DpButton("按键测试", false, Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp)) {
+                    push(TestScreen())
+                }
             }
-            DpButton("按键测试", false, Modifier
-                .weight(1f)
-                .padding(start = 10.dp)) {
-                push(TestScreen())
+        }
+
+        // 引擎
+        AppCard {
+            SectionText("引擎")
+            SwitchRow("启用自定义按键", "", cfg.enabled) {
+                cfg.enabled = it
+                KeyConfig.save(this@HomeScreenUi, cfg)
+                tick.value++
+            }
+            AppDivider()
+            StepperRow("双击间隔", cfg.doubleMs, 20, 20, 800) {
+                cfg.doubleMs = it
+                KeyConfig.save(this@HomeScreenUi, cfg)
+                tick.value++
+            }
+            AppDivider()
+            StepperRow("长按阈值", cfg.longMs, 20, 200, 2000) {
+                cfg.longMs = it
+                KeyConfig.save(this@HomeScreenUi, cfg)
+                tick.value++
             }
         }
-    }
 
-    // 引擎
-    AppCard {
-        SectionText("引擎")
-        SwitchRow("启用自定义按键", "", cfg.enabled) {
-            cfg.enabled = it
-            KeyConfig.save(this@HomeScreenUi, cfg)
-            tick.value++
-        }
-        AppDivider()
-        StepperRow("双击间隔", cfg.doubleMs, 20, 20, 800) {
-            cfg.doubleMs = it
-            KeyConfig.save(this@HomeScreenUi, cfg)
-        }
-        AppDivider()
-        StepperRow("长按阈值", cfg.longMs, 20, 200, 2000) {
-            cfg.longMs = it
-            KeyConfig.save(this@HomeScreenUi, cfg)
-        }
+        BuiltinCard()
+        AppearanceCard()
+        KeysCard()
+        CommandCard()
+        ToolsCard()
+        FooterText()
     }
-
-    BuiltinCard()
-    AppearanceCard()
-    KeysCard()
-    CommandCard()
-    ToolsCard()
-    FooterText()
 }
 
 @Composable

@@ -310,19 +310,21 @@ fun DpChip(s: String, selected: Boolean, modifier: Modifier = Modifier, onClick:
 /** 开关行：标题 + 说明 + Switch（对应 switchRow） */
 @Composable
 fun SwitchRow(title: String, sub: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
-    val pal = LocalPal.current
     RowItem(onClick = { onChecked(!checked) }) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = pal.text.c())
+            Text(title, fontSize = 15.sp, color = LocalPal.current.text.c())
             Text(
                 sub,
                 modifier = Modifier.padding(top = 2.dp),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
-                color = pal.sub.c()
+                color = LocalPal.current.sub.c()
             )
         }
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Switch(checked = checked, onCheckedChange = {
+            android.util.Log.d("DpadAvcDbg", "Switch onCheckedChange: $title -> $it")
+            onChecked(it)
+        })
     }
 }
 

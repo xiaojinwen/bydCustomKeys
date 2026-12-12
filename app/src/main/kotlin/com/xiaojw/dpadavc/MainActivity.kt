@@ -649,7 +649,9 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
     @Composable
     fun ScreenHost(s: Screen) {
         BackHandler { pop() }
-        // 学习/测试模式跟页面进出走（对应 render() 里的重置 + 页面 build() 打开）
+        // 学习/测试模式跟页面进出走。注意 onDispose 必须只清自己页面的标志：
+        // AnimatedContent 转场里旧页面的 dispose 晚于新页面的 effect，无条件
+        // 重置会把新页面刚设好的 learnMode/testMode 清掉（按键监听失效的根因）。
         DisposableEffect(s) {
             if (s is LearnScreen) {
                 KeyBus.learnMode = true
@@ -660,10 +662,13 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                 inTest.value = true
             }
             onDispose {
-                KeyBus.learnMode = false
-                KeyBus.testMode = false
-                inLearn.value = false
-                inTest.value = false
+                if (s is LearnScreen) {
+                    KeyBus.learnMode = false
+                    inLearn.value = false
+                } else if (s is TestScreen) {
+                    KeyBus.testMode = false
+                    inTest.value = false
+                }
             }
         }
         val sc = remember(s) { ScrollState(s.scrollY) }

@@ -43,7 +43,13 @@ fun MainActivity.DialogHost() {
     val pal = LocalPal.current
     Dialog(
         onDismissRequest = { closeSheet() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        // ★ decorFitsSystemWindows=false：让弹窗窗口延伸到状态栏底下（遮罩盖住全屏）。
+        //   仅靠 SideEffect 里手动 setDecorFitsSystemWindows(false) 不生效（window 已
+        //   按 fits 布局），必须在 Properties 里声明。
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         val view = LocalView.current
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
