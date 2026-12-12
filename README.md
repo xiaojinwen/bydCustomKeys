@@ -26,7 +26,7 @@ BYD 车机的方向盘 / 中控物理按键自定义模块：Magisk 模块内置
 │   ├── module.prop
 │   ├── customize.sh / service.sh / uninstall.sh / post-fs-data.sh
 │   ├── META-INF/         # Magisk 刷入脚本
-│   └── system/priv-app/DpadAvc/DpadAvc.apk   # 打包前放入构建好的 APK
+│   └── system/priv-app/bydCustomKeys/bydCustomKeys.apk   # 打包前放入构建好的 APK（重命名）
 └── README.md
 ```
 
@@ -45,7 +45,7 @@ JAVA_HOME="C:/Users/23123/.jdks/jbr-21.0.11" ./gradlew.bat :app:assembleDebug
 ## 打包 Magisk 模块
 
 1. 构建出 `DpadAvc.apk`；
-2. 复制到 `module/system/priv-app/DpadAvc/DpadAvc.apk`；
+2. 复制到 `module/system/priv-app/bydCustomKeys/bydCustomKeys.apk`（重命名为 `bydCustomKeys.apk`）；
 3. 将 `module/` 目录内容（module.prop、脚本、META-INF、system）打成 zip，即 Magisk 模块包。
 
 安装后配置入口：应用抽屉「方向盘按键助手」，或无障碍设置里的齿轮。
@@ -53,4 +53,4 @@ JAVA_HOME="C:/Users/23123/.jdks/jbr-21.0.11" ./gradlew.bat :app:assembleDebug
 ## 注意
 
 - 升级包名变更（如从 `com.xiaojw.dpadavc` 迁到 `com.xiaojw.bydCustomKeys`）后，旧配置目录会成孤儿，新包首启为全新配置，需用配置导入恢复。
-- 模块 id 保持 `dpadavc`，保证 Magisk 升级路径不变。
+- 模块 id 已改为 `bydcustomkeys`，与当前工程命名对应；旧 id `dpadavc` 用户需手动重刷新包（Magisk 会视为新模块）。

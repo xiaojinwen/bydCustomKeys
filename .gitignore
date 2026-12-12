@@ -8,7 +8,7 @@ local.properties
 keystore.properties
 
 # 打包目录里的 APK 由构建产物复制而来（见 README「打包 Magisk 模块」）
-module/system/priv-app/DpadAvc/DpadAvc.apk
+module/system/priv-app/bydCustomKeys/bydCustomKeys.apk
 
 # 根目录的测试截图 / 测试数据 / 临时脚本
 /*.png

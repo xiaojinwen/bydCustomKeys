@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# dpadavc v2.5：无障碍全功能版（360 视角 + 自定义按键 + 指令集）+ root 看门狗（近零占用，不做按键转发）
+# bydCustomKeys（原 dpadavc v2.5）：无障碍全功能版（360 视角 + 自定义按键 + 指令集）+ root 看门狗（近零占用，不做按键转发）
 #
 # 架构：
 #   - 按键识别/手势判断/动作执行全部在无障碍 app 内（persistent priv-app，AMS 杀进程自动重启）
@@ -13,7 +13,7 @@ PKG=com.xiaojw.bydCustomKeys
 SVC="$PKG/com.xiaojw.dpadavc.DpadAvcService"
 HB="/data/data/$PKG/files/hb"
 MODDIR=${0%/*}
-LOG="$MODDIR/dpadavc.log"
+LOG="$MODDIR/bydCustomKeys.log"
 
 log(){
     echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"

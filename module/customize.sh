@@ -1,6 +1,6 @@
 SKIPUNZIP=0
 set_perm_recursive $MODPATH 0 0 0755 0644
-set_perm $MODPATH/system/priv-app/DpadAvc/DpadAvc.apk 0 0 0644
+set_perm $MODPATH/system/priv-app/bydCustomKeys/bydCustomKeys.apk 0 0 0644
 
 PKG=com.xiaojw.bydCustomKeys
 
