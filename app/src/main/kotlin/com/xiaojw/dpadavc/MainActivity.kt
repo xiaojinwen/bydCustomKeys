@@ -618,9 +618,10 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             Modifier
                 .fillMaxWidth()
                 .background(pal.bg.c())
-                // 内容区固定最小 44dp：首页没有返回按钮时高度与二级页保持一致
-                .heightIn(min = 44.dp)
-                .padding(start = 6.dp, end = 16.dp, top = statusBar + 8.dp, bottom = 4.dp),
+                .padding(start = 6.dp, end = 16.dp, top = statusBar + 8.dp, bottom = 4.dp)
+                // 内容行固定最小 44dp（加在 padding 之后，约束内容本身）：
+                // 首页没有返回按钮时也和二级页等高，切换页面版本号不跳动
+                .heightIn(min = 44.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (stack.size > 1) {
