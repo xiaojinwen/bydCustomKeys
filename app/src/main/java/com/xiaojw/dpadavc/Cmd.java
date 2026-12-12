@@ -583,6 +583,9 @@ public final class Cmd {
         }
 
         // 空调
+        if ("空调模式切换".equals(s) || "空调模式".equals(s)) {
+            return AcMode.toggle(ctx);
+        }
         if ("空调开关".equals(s) || "空调".equals(s)) {
             boolean on = !BydCar.acOn();
             boolean ok = BydCar.ac(on);

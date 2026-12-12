@@ -166,6 +166,7 @@ public final class CmdLib {
         txt(S, "语音:", "小迪 TTS 播报", "到家了", true);
 
         final String AC = "空调";
+        no(AC, "空调模式切换", "进入/退出空调模式：期间方向键全局调温度风量、中间键 = 空调开关，10 秒无操作自动退出", true);
         no(AC, "空调开", "开启空调", true);
         no(AC, "空调关", "关闭空调", true);
         no(AC, "空调开关", "按当前状态切换", true);

@@ -445,7 +445,6 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             cfg.longMs = im.cfg.longMs
             cfg.avcDefault = im.cfg.avcDefault
             cfg.acKnob = im.cfg.acKnob
-            cfg.acAny = im.cfg.acAny
             cfg.speakOn = im.cfg.speakOn
             cfg.midPlay = im.cfg.midPlay
             cfg.midKey = im.cfg.midKey

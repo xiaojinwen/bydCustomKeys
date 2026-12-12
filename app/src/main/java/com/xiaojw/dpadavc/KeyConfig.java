@@ -36,8 +36,6 @@ public final class KeyConfig {
     public boolean avcDefault = true;
     /** 内置功能：空调界面里用方向键调温度/风量（不需要任何配置，可关闭） */
     public boolean acKnob = true;
-    /** 空调模式：全局生效，不进空调界面也能用方向键调温度/风量（默认关） */
-    public boolean acAny = false;
     /** 执行后语音播报调节/切换结果（走车机系统 TTS，即小迪语音引擎；默认关） */
     public boolean speakOn = false;
     /** 内置功能：方向盘中间键（原静音）改为播放/暂停（可关闭） */
@@ -185,7 +183,6 @@ public final class KeyConfig {
             root.put("longMs", longMs);
             root.put("avcDefault", avcDefault);
             root.put("acKnob", acKnob);
-            root.put("acAny", acAny);
             root.put("speakOn", speakOn);
             root.put("midPlay", midPlay);
             root.put("midKey", midKey);
@@ -240,7 +237,6 @@ public final class KeyConfig {
         // 老版本没有这三个字段，缺省即「内置功能全开」，与 v2.6 行为一致
         cfg.avcDefault = root.optBoolean("avcDefault", true);
         cfg.acKnob = root.optBoolean("acKnob", true);
-        cfg.acAny = root.optBoolean("acAny", false);
         cfg.speakOn = root.optBoolean("speakOn", false);
         cfg.midPlay = root.optBoolean("midPlay", true);
         cfg.midKey = clamp(root.optInt("midKey", 113), 1, 400);

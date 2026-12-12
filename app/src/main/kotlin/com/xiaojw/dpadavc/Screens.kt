@@ -80,7 +80,7 @@ fun MainActivity.HomeScreenUi(s: HomeScreen) {
 
         // 内置功能卡在 key 块外：参数变化即重组，保住 miuix 开关的过渡动画
         BuiltinCard(
-            cfg.avcDefault, cfg.midPlay, cfg.acKnob, cfg.acAny, cfg.speakOn, cfg.midKey
+            cfg.avcDefault, cfg.midPlay, cfg.acKnob, cfg.speakOn, cfg.midKey
         )
         key(tick.intValue) {
             KeysCard()
@@ -112,7 +112,6 @@ private fun MainActivity.BuiltinCard(
     avcDefault: Boolean,
     midPlay: Boolean,
     acKnob: Boolean,
-    acAny: Boolean,
     speakOn: Boolean,
     midKey: Int
 ) {
@@ -139,12 +138,6 @@ private fun MainActivity.BuiltinCard(
             "空调界面生效：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档；关闭后方向键完全还给系统",
             acKnob
         ) { cfg.acKnob = it; save() }
-        AppDivider()
-        SwitchRow(
-            "空调模式（全局调节）",
-            "打开后不用进空调界面，任何界面按上/下调主驾温度、左/右调风量；360 影像界面里方向键仍切视角",
-            acAny
-        ) { cfg.acAny = it; save() }
         AppDivider()
         SwitchRow(
             "执行后语音播报",
@@ -295,10 +288,10 @@ private fun MainActivity.FooterText() {
     )
     sb.append(
         if (cfg.acKnob)
-            if (cfg.acAny) "\n空调模式：全局生效，上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档（360 影像界面除外）。"
-            else "\n空调界面：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档。"
+            "\n空调界面：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档。"
         else "\n空调方向键调节：已关闭。"
     )
+    sb.append("\n空调模式：给任意按键配上「空调模式切换」指令，执行后进入——期间任何界面方向键调温度/风量、中间键 = 空调开关，10 秒无操作自动退出，再执行一次指令立即退出。")
     sb.append(if (cfg.speakOn) "\n执行后语音播报：开。" else "\n执行后语音播报：关。")
     sb.append(if (cfg.midPlay) "\n中间键：播放/暂停。" else "\n中间键：保持系统静音。")
     Text(

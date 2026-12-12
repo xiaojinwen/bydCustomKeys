@@ -65,16 +65,30 @@ final class KeyRouter {
         int code = e.getKeyCode();
         KeyConfig.Rule rule = cfg.enabled ? cfg.rule(code) : null;
 
+        // 空调模式（指令进入的临时模式）优先级最高：方向键全局调温度/风量并续签，
+        // 中间键 = 空调开关；其余键不拦截、照常走原逻辑
+        if (AcMode.on()) {
+            if (isMidKey(code, cfg)) {
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                    DpadAvcService.logStatic("key " + code + " 空调模式 -> 空调开关");
+                    Actions.run(svc, "空调开关", code);
+                }
+                return true;
+            }
+            if (isLegacyKey(code)) {
+                AcMode.renew();
+                return acKnob(cfg, code, e);
+            }
+        }
+
         // 内置功能：中间键（出厂是静音）改成播放/暂停；该键配了动作时以配置优先
         if (cfg.midPlay && isMidKey(code, cfg) && (rule == null || !rule.claimed())) {
             return midPlay(e);
         }
 
-        // 内置功能：空调界面里方向键调温度/风量；同样以用户配置优先。
-        // 空调模式（acAny）打开后全局生效，360 影像界面除外（那里方向键仍切视角）
-        boolean acScope = cfg.acAny ? !svc.isAvcVisibleNow() : svc.isAcVisibleNow();
+        // 内置功能：空调界面里方向键调温度/风量；同样以用户配置优先
         if (cfg.acKnob && (rule == null || !rule.claimed())
-                && isLegacyKey(code) && acScope) {
+                && isLegacyKey(code) && svc.isAcVisibleNow()) {
             return acKnob(cfg, code, e);
         }
 
