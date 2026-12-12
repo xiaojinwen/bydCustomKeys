@@ -109,6 +109,14 @@ final class KeyRouter {
         if (KeyConfig.COND_AVC.equals(rule.cond) && !svc.isAvcVisibleNow()) {
             return false; // 条件不满足：完全放行原功能
         }
+        if (KeyConfig.COND_PKG.equals(rule.cond)) {
+            // 指定应用生效：前台包名已知且不在名单里就放行原功能。
+            // 名单为空或还没收到过窗口事件（fg 为空）时不设限，避免无障碍刚起来就失灵。
+            String fg = svc.fgPackage();
+            if (!rule.pkgs.isEmpty() && fg.length() > 0 && !rule.pkgs.contains(fg)) {
+                return false;
+            }
+        }
         if (!rule.claimed()) {
             // 建了配置项但三条动作都没填：等同于没配置，交回默认 360 逻辑，别把视角切换一起废掉
             return legacy(code, e);

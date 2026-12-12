@@ -20,6 +20,8 @@ public final class KeyConfig {
 
     public static final String COND_ANY = "any";
     public static final String COND_AVC = "avc";
+    /** 仅在指定应用前台时生效，应用列表见 Rule.pkgs */
+    public static final String COND_PKG = "pkg";
 
     /** 配置格式版本。导入时用它挡住「来自更新版本模块」的文件 */
     public static final int API = 3;
@@ -52,6 +54,8 @@ public final class KeyConfig {
         public String dbl = "";
         public String lng = "";
         public String cond = COND_ANY;
+        /** cond == COND_PKG 时的生效应用包名列表；空列表视为不限应用 */
+        public final java.util.ArrayList<String> pkgs = new java.util.ArrayList<String>();
 
         public Rule(int code) {
             this.code = code;
@@ -64,6 +68,7 @@ public final class KeyConfig {
             r.dbl = dbl;
             r.lng = lng;
             r.cond = cond;
+            r.pkgs.addAll(pkgs);
             return r;
         }
 
@@ -194,6 +199,9 @@ public final class KeyConfig {
                 o.put("dbl", r.dbl == null ? "" : r.dbl);
                 o.put("lng", r.lng == null ? "" : r.lng);
                 o.put("cond", r.cond == null ? COND_ANY : r.cond);
+                if (r.pkgs != null && !r.pkgs.isEmpty()) {
+                    o.put("pkgs", new org.json.JSONArray(r.pkgs));
+                }
                 arr.put(o);
             }
             root.put("keys", arr);
@@ -264,7 +272,18 @@ public final class KeyConfig {
                 r.single = act(o.optString("single", ""));
                 r.dbl = act(o.optString("dbl", ""));
                 r.lng = act(o.optString("lng", ""));
-                r.cond = COND_AVC.equals(o.optString("cond", COND_ANY)) ? COND_AVC : COND_ANY;
+                String cond = o.optString("cond", COND_ANY);
+                r.cond = COND_AVC.equals(cond) ? COND_AVC : (COND_PKG.equals(cond) ? COND_PKG : COND_ANY);
+                r.pkgs.clear();
+                org.json.JSONArray pa = o.optJSONArray("pkgs");
+                if (pa != null) {
+                    for (int j = 0; j < pa.length(); j++) {
+                        String p = pa.optString(j, "");
+                        if (p.length() > 0 && p.length() <= 128 && !r.pkgs.contains(p)) {
+                            r.pkgs.add(p);
+                        }
+                    }
+                }
                 cfg.rules.put(Integer.valueOf(code), r);
             }
         }

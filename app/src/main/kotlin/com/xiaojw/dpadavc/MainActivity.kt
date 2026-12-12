@@ -736,6 +736,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             is ActionPickerScreen -> ActionPickerUi(s)
             is ViewPickerScreen -> ViewPickerUi(s)
             is GlobalPickerScreen -> GlobalPickerUi(s)
+            is PkgPickerScreen -> PkgPickerUi(s)
             is InputScreen -> InputScreenUi(s)
             is CmdBuildScreen -> CmdBuildScreenUi(s)
             is PairScreen -> PairScreenUi(s)
@@ -801,6 +802,16 @@ class ViewPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {
 
 class GlobalPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {
     override val title = "全局动作"
+}
+
+/** 生效应用多选页：从已安装应用里挑「指定应用生效」的名单 */
+class PkgPickerScreen(val edit: KeyEditScreen) : Screen() {
+    override val title = "生效应用"
+    val sel = mutableStateListOf<String>()
+
+    init {
+        sel.addAll(edit.draft.pkgs)
+    }
 }
 
 class InputScreen(

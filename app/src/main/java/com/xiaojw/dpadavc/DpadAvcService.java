@@ -55,6 +55,8 @@ public class DpadAvcService extends AccessibilityService {
     private File logFile;
     private volatile boolean avcForeground = false;
     private volatile boolean acForeground = false;
+    /** 最近一次窗口切换上报的前台包名，供「指定应用生效」条件判定 */
+    private volatile String fgPkg = "";
     private boolean beatStarted = false;
     private long lastKeyLog = 0;
 
@@ -150,6 +152,10 @@ public class DpadAvcService extends AccessibilityService {
             return;
         }
         CharSequence pkg = event.getPackageName();
+        String cur = pkg == null ? "" : pkg.toString();
+        if (!cur.equals(fgPkg)) {
+            fgPkg = cur;
+        }
         boolean fg = pkg != null && AVC_PKG.contentEquals(pkg);
         if (fg != avcForeground) {
             avcForeground = fg;
@@ -264,6 +270,11 @@ public class DpadAvcService extends AccessibilityService {
         }
         // 取不到窗口列表时，回退到窗口事件维护的状态（并集更保守，避免功能失效）
         return avcForeground;
+    }
+
+    /** 最近一次窗口事件上报的前台包名；尚无事件时为空串 */
+    String fgPackage() {
+        return fgPkg;
     }
 
     boolean isAcVisibleNow() {

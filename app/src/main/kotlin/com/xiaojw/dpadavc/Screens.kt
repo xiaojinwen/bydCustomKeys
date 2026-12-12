@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -225,7 +226,80 @@ private fun MainActivity.summary(r: KeyConfig.Rule): String {
     sb.append("\n双击 ").append(shortLabel(r.dbl))
     sb.append("　长按 ").append(shortLabel(r.lng))
     if (KeyConfig.COND_AVC == r.cond) sb.append("\n仅 360 影像界面生效")
+    if (KeyConfig.COND_PKG == r.cond && r.pkgs.isNotEmpty()) {
+        val names = r.pkgs.take(4).map { pkgLabel(it) }
+        var t = names.joinToString("、")
+        if (r.pkgs.size > 4) t += " 等 " + r.pkgs.size + " 个应用"
+        sb.append("\n仅 ").append(t).append(" 前台时生效")
+    }
     return sb.toString()
+}
+
+/** 包名 → 应用名（allApps 缓存里找，找不到显示包名） */
+fun MainActivity.pkgLabel(pkg: String): String {
+    for (a in allApps(true)) if (a[1] == pkg) return a[0]
+    return pkg
+}
+
+// ================= 生效应用多选 =================
+
+@Composable
+fun MainActivity.PkgPickerUi(s: PkgPickerScreen) {
+    val pal = LocalPal.current
+    var query by remember { mutableStateOf("") }
+    val apps = remember { allApps(true) }
+    val q = query.trim().lowercase()
+    val matched = if (q.isEmpty()) apps else apps.filter {
+        it[0].lowercase().contains(q) || it[1].lowercase().contains(q)
+    }
+    AppCard {
+        SectionText("选择生效应用（点行勾选，可多选）")
+        AppInput(
+            "搜索应用名或包名", query, { query = it },
+            Modifier.padding(start = 6.dp, end = 6.dp, bottom = 4.dp)
+        )
+        if (matched.isEmpty()) {
+            Text(
+                if (q.isEmpty()) "没有找到已安装应用" else "没有匹配「$query」的应用",
+                modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp),
+                fontSize = 13.sp, color = pal.muted.c()
+            )
+        } else {
+            matched.take(60).forEachIndexed { i, app ->
+                if (i > 0) AppDivider()
+                val on = s.sel.contains(app[1])
+                RowItem(onClick = {
+                    if (on) s.sel.remove(app[1]) else s.sel.add(app[1])
+                }) {
+                    Column(Modifier.weight(1f)) {
+                        Text(app[0], fontSize = 15.sp, color = pal.text.c())
+                        Text(app[1], fontSize = 12.sp, color = pal.muted.c())
+                    }
+                    Text(
+                        if (on) "✓" else "",
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold, color = pal.ok.c()
+                    )
+                }
+            }
+            if (matched.size > 60) {
+                Text(
+                    "还有 " + (matched.size - 60) + " 个，输入关键词缩小范围",
+                    modifier = Modifier.padding(start = 10.dp, top = 10.dp),
+                    fontSize = 12.sp, color = pal.muted.c()
+                )
+            }
+        }
+    }
+    HintText(
+        "选中的应用在前台时按键才按配置执行，其他应用里保持系统原功能；一个都不选等同始终生效。",
+        Modifier.padding(start = 6.dp, top = 4.dp)
+    )
+    DpButton("完成（已选 " + s.sel.size + " 个）", true, Modifier.padding(top = 10.dp)) {
+        s.edit.draft.pkgs.clear()
+        s.edit.draft.pkgs.addAll(s.sel)
+        s.edit.draft.cond = KeyConfig.COND_PKG
+        pop()
+    }
 }
 
 @Composable
@@ -495,15 +569,44 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
     }
     AppCard {
         SectionText("生效条件")
+        // draft 是普通 Java 对象，改动不触发重组，靠本地 tick 驱动选中态刷新
+        val condTick = remember { mutableIntStateOf(0) }
+        condTick.intValue // 读一次：任何条件变更后本作用域重组
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            DpChip("始终生效", KeyConfig.COND_AVC != s.draft.cond) {
+            DpChip(
+                "始终生效",
+                KeyConfig.COND_AVC != s.draft.cond && KeyConfig.COND_PKG != s.draft.cond
+            ) {
                 s.draft.cond = KeyConfig.COND_ANY
+                condTick.intValue++
             }
             DpChip(
                 "仅 360 影像界面", KeyConfig.COND_AVC == s.draft.cond,
                 Modifier.padding(start = 10.dp)
             ) {
                 s.draft.cond = KeyConfig.COND_AVC
+                condTick.intValue++
+            }
+        }
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            DpChip(
+                if (s.draft.pkgs.isEmpty()) "指定应用"
+                else "指定应用（已选 " + s.draft.pkgs.size + " 个）",
+                KeyConfig.COND_PKG == s.draft.cond
+            ) {
+                s.draft.cond = KeyConfig.COND_PKG
+                condTick.intValue++
+            }
+        }
+        if (KeyConfig.COND_PKG == s.draft.cond) {
+            Text(
+                if (s.draft.pkgs.isEmpty()) "还没选应用：先点下方按钮挑选（不选等同始终生效）"
+                else "仅这些应用前台时生效：" + s.draft.pkgs.joinToString("、") { pkgLabel(it) },
+                modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+                fontSize = 12.sp, lineHeight = 17.sp, color = pal.sub.c()
+            )
+            DpButton("选择生效应用", false, Modifier.padding(start = 10.dp, bottom = 4.dp)) {
+                push(PkgPickerScreen(s))
             }
         }
     }
