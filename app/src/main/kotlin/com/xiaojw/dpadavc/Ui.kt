@@ -151,13 +151,14 @@ private class PressNode(
 
 // ---------------- 基础组件（对应 Ui.java 的各个静态方法） ----------------
 
-/** HyperOS 风格圆角卡片：v3 起外边距由父级控制 */
+/** HyperOS 风格圆角卡片：卡片之间固定 8dp 间距（bottom 外边距） */
 @Composable
 fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val pal = LocalPal.current
     Column(
         modifier
             .fillMaxWidth()
+            .padding(bottom = 8.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(pal.card.c())
             .border(1.dp, pal.stroke.c(), RoundedCornerShape(18.dp))
