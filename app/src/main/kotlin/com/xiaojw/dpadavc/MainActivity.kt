@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileWriter
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -105,6 +106,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         stack.add(HomeScreen())
         setContent { Root() }
         overridePendingTransition(R.anim.app_in, 0)
+        uiLog("ui start v" + App.versionName(this) + " (" + App.versionCode(this) + "), keys=" + cfg.rules.size)
     }
 
     override fun onDestroy() {
@@ -236,6 +238,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                 learnForMid = false
                 cfg.midKey = code
                 KeyConfig.save(this, cfg)
+                uiLog("mid key learned -> $code (" + Keys.nameOf(code) + ")")
                 DpadAvcService.toast("中间键已绑定：" + Keys.nameOf(code) + "（" + code + "）")
                 tick.intValue++
                 pop()
@@ -244,6 +247,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             val r = cfg.ensure(code)
             if (r.name == null || r.name.isEmpty()) r.name = Keys.nameOf(code)
             KeyConfig.save(this, cfg)
+            uiLog("key learned -> $code")
             replaceTop(KeyEditScreen(code))
             return
         }
@@ -327,8 +331,10 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             if (!dir.exists()) dir.mkdirs()
             File(dir, fallbackFile).writeText(json, Charsets.UTF_8)
+            uiLog("config exported to Download/$fallbackFile")
             DpadAvcService.toast("已导出到 Download/$fallbackFile")
         } catch (t: Throwable) {
+            uiLog("config export failed: $t")
             DpadAvcService.toast("导出失败：$t")
         }
     }
@@ -364,6 +370,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                 fallbackFile
             )
             if (!f.exists()) {
+                uiLog("import fallback missing Download/$fallbackFile")
                 notice(
                     "没有找到文件",
                     "Download/$fallbackFile 不存在。\n" +
@@ -381,6 +388,22 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK || data?.data == null) return
         val uri = data.data!!
+        if (req == reqExportLog) {
+            try {
+                val os: OutputStream? = contentResolver.openOutputStream(uri, "wt")
+                if (os == null) throw java.io.IOException("打不开目标文件")
+                os.use {
+                    it.write(buildLogReport().toByteArray(Charsets.UTF_8))
+                    it.flush()
+                }
+                uiLog("log exported via SAF")
+                DpadAvcService.toast("日志已导出")
+            } catch (t: Throwable) {
+                uiLog("log export failed: $t")
+                DpadAvcService.toast("导出失败：$t")
+            }
+            return
+        }
         if (req == reqExport) {
             try {
                 val os: OutputStream? = contentResolver.openOutputStream(uri, "wt")
@@ -389,6 +412,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                     it.write(KeyConfig.exportJson(this, cfg).toByteArray(Charsets.UTF_8))
                     it.flush()
                 }
+                uiLog("config exported via SAF, keys=" + cfg.rules.size)
                 DpadAvcService.toast("已导出 " + cfg.rules.size + " 个按键")
             } catch (t: Throwable) {
                 DpadAvcService.toast("导出失败：$t")
@@ -411,9 +435,11 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
     fun handleImportText(text: String) {
         val im = KeyConfig.parseImport(text)
         if (!im.ok()) {
+            uiLog("import rejected: " + im.error)
             notice("无法导入", im.error)
             return
         }
+        uiLog("import parsed: " + im.count + " keys, skipped " + im.skipped + ", schema v" + im.schema)
         val sb = StringBuilder()
         sb.append("文件里有 ").append(im.count).append(" 个按键")
         if (im.skipped > 0) sb.append("，另外 ").append(im.skipped).append(" 条无效已忽略")
@@ -453,6 +479,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             cfg.mergeFrom(im.cfg)
         }
         KeyConfig.save(this, cfg)
+        uiLog("config imported (replace=$replace), $before -> " + cfg.rules.size + " keys, schema v" + im.schema)
         if (replace) {
             DpadAvcService.toast("已替换为 " + cfg.rules.size + " 个按键")
         } else {
@@ -549,6 +576,91 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             }
         } catch (t: Throwable) {
             "读取失败: $t"
+        }
+    }
+
+    /** UI 侧写同一份日志文件（带 [ui] 标记），服务未连接时也能留痕 */
+    fun uiLog(msg: String) {
+        try {
+            val f = File(filesDir, "dpadavc.log")
+            val ts = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())
+            FileWriter(f, true).use { it.write("$ts [ui] $msg\n") }
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ---------------- 日志导出 ----------------
+
+    private val reqExportLog = 0x5E03
+    private val fallbackLogFile = "dpadavc-log.txt"
+
+    /** 完整排障报告：环境头 + 全量运行日志 + 当前配置（便于复现） */
+    fun buildLogReport(): String {
+        val sb = StringBuilder()
+        sb.append("==== 按键助手 日志导出 ====\n")
+        sb.append("version: v").append(App.versionName(this))
+            .append(" (").append(App.versionCode(this)).append(")\n")
+        sb.append("device: ").append(android.os.Build.MANUFACTURER).append(" ")
+            .append(android.os.Build.MODEL).append(" / Android ")
+            .append(android.os.Build.VERSION.RELEASE).append("\n")
+        sb.append("time: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())).append("\n")
+        sb.append("config: enabled=").append(cfg.enabled)
+            .append(" keys=").append(cfg.rules.size).append("\n")
+        sb.append("\n---- 运行日志 ----\n")
+        val f = File(filesDir, "dpadavc.log")
+        if (f.exists() && f.length() > 0L) {
+            try {
+                sb.append(f.readText())
+            } catch (t: Throwable) {
+                sb.append("（读取失败 $t）\n")
+            }
+        } else {
+            sb.append("（暂无日志）\n")
+        }
+        sb.append("\n---- 当前配置 ----\n")
+        try {
+            sb.append(KeyConfig.exportJson(this, cfg))
+        } catch (t: Throwable) {
+            sb.append("（序列化失败 $t）")
+        }
+        return sb.toString()
+    }
+
+    fun exportLog() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TITLE,
+                "dpadavc-log-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".txt"
+            )
+        }
+        val handled = try {
+            i.resolveActivity(packageManager) != null
+        } catch (_: Throwable) {
+            false
+        }
+        if (handled) {
+            try {
+                startActivityForResult(i, reqExportLog)
+                return
+            } catch (t: Throwable) {
+                uiLog("log export SAF open failed: $t")
+            }
+        }
+        exportLogToDownload()
+    }
+
+    private fun exportLogToDownload() {
+        try {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, fallbackLogFile).writeText(buildLogReport(), Charsets.UTF_8)
+            uiLog("log exported to Download/$fallbackLogFile")
+            DpadAvcService.toast("已导出到 Download/$fallbackLogFile")
+        } catch (t: Throwable) {
+            uiLog("log export failed: $t")
+            DpadAvcService.toast("导出失败：$t")
         }
     }
 

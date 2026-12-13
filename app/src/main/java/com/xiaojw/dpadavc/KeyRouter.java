@@ -107,6 +107,7 @@ final class KeyRouter {
         }
 
         if (KeyConfig.COND_AVC.equals(rule.cond) && !svc.isAvcVisibleNow()) {
+            DpadAvcService.logStatic("key " + code + " blocked: cond=avc (360 不在屏)");
             return false; // 条件不满足：完全放行原功能
         }
         if (KeyConfig.COND_PKG.equals(rule.cond)) {
@@ -114,6 +115,8 @@ final class KeyRouter {
             // 名单为空或还没收到过窗口事件（fg 为空）时不设限，避免无障碍刚起来就失灵。
             String fg = svc.fgPackage();
             if (!rule.pkgs.isEmpty() && fg.length() > 0 && !rule.pkgs.contains(fg)) {
+                DpadAvcService.logStatic("key " + code + " blocked: cond=pkg fg=" + fg
+                        + " 白名单=" + rule.pkgs.size() + " 个应用");
                 return false;
             }
         }

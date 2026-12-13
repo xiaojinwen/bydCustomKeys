@@ -496,8 +496,11 @@ fun MainActivity.TestScreenUi(s: TestScreen) {
 fun MainActivity.LogScreenUi(s: LogScreen) {
     val pal = LocalPal.current
     var content by remember { mutableStateOf(tailLog(40)) }
+    val logFile = remember { java.io.File(filesDir, "dpadavc.log") }
     AppCard {
-        SectionText("最近 40 行")
+        SectionText(
+            "最近 40 行（全量日志 " + ((logFile.length() + 1023) / 1024) + " KB）"
+        )
         SelectionContainer {
             Text(
                 content,
@@ -508,15 +511,28 @@ fun MainActivity.LogScreenUi(s: LogScreen) {
             )
         }
     }
-    DpButton("清空日志", false, Modifier.padding(top = 12.dp)) {
+    DpButton("导出日志（全量 + 设备信息 + 配置）", true, Modifier.padding(top = 12.dp)) {
+        uiLog("log export requested")
+        exportLog()
+    }
+    DpButton("刷新", false, Modifier.padding(top = 10.dp)) {
+        content = tailLog(40)
+    }
+    DpButton("清空日志", false, Modifier.padding(top = 10.dp)) {
         try {
-            RandomAccessFile(java.io.File(filesDir, "dpadavc.log"), "rw").use {
+            RandomAccessFile(logFile, "rw").use {
                 it.setLength(0)
             }
         } catch (_: Throwable) {
         }
+        uiLog("log cleared")
         content = tailLog(40)
     }
+    HintText(
+        "导出内容包含：版本与设备信息、完整运行日志、当前按键配置。" +
+            "遇到按键没反应时，先点刷新看有没有「blocked by cond」记录。",
+        Modifier.padding(start = 6.dp, top = 4.dp)
+    )
 }
 
 @Composable

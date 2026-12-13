@@ -286,6 +286,7 @@ public class DpadAvcService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
+        log("service unbind (系统可能要断开无障碍)");
         beat("UNBOUND");
         stopForeground(true);
         sInst = null;
@@ -294,11 +295,13 @@ public class DpadAvcService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
+        log("service interrupted (无障碍被系统中断)");
         Log.i(TAG, "interrupted");
     }
 
     @Override
     public void onDestroy() {
+        log("service destroyed");
         sInst = null;
         super.onDestroy();
     }
@@ -403,16 +406,49 @@ public class DpadAvcService extends AccessibilityService {
             logFile = new File(getFilesDir(), "dpadavc.log");
         }
         try {
-            if (logFile.length() > 131072) {
+            // 轮转：超过 256KB 时保留后半段（最近上下文），不再整文件清空
+            if (logFile.length() > 262144) {
+                byte[] keep = readTail(logFile, 131072);
                 FileWriter w = new FileWriter(logFile, false);
                 w.write("");
                 w.close();
+                if (keep != null) {
+                    java.io.FileOutputStream o = new java.io.FileOutputStream(logFile, true);
+                    o.write(keep);
+                    o.close();
+                }
             }
             String ts = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date());
             FileWriter w = new FileWriter(logFile, true);
             w.write(ts + " " + msg + "\n");
             w.close();
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 读文件末尾 n 字节（轮转用）；失败返回 null */
+    private static byte[] readTail(File f, int n) {
+        try {
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+            long len = raf.length();
+            long start = Math.max(0, len - n);
+            if (start > 0) {
+                raf.seek(start);
+            }
+            byte[] buf = new byte[(int) (len - start)];
+            raf.readFully(buf);
+            raf.close();
+            // 对齐到下一行行首，避免轮转后开头是半行
+            int skip = 0;
+            if (start > 0) {
+                while (skip < buf.length && buf[skip] != '\n') {
+                    skip++;
+                }
+                skip++;
+            }
+            return skip >= buf.length ? new byte[0] : java.util.Arrays.copyOfRange(buf, skip, buf.length);
+        } catch (Throwable t) {
+            return null;
         }
     }
 }
