@@ -262,9 +262,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                 pop()
                 return
             }
-            val r = cfg.ensure(code)
-            if (r.name == null || r.name.isEmpty()) r.name = Keys.nameOf(code)
-            KeyConfig.save(this, cfg)
+            // 只进编辑页，不落盘：用户点了「保存」才真正创建映射
             uiLog("key learned -> $code")
             replaceTop(KeyEditScreen(code))
             return
@@ -973,8 +971,15 @@ class SdkScreen : Screen() {
 
 class KeyEditScreen(val code: Int) : Screen() {
     override val title = "按键 $code"
-    val draft: KeyConfig.Rule =
-        MainActivity.instance?.cfg?.ensure(code)?.copy() ?: KeyConfig.Rule(code)
+    /**
+     * 编辑草稿**不写进 cfg**：ensure() 会顺手把规则塞进 map，
+     * 结果就是「进了编辑页没保存也留下一条空映射」。只有点「保存」才落盘。
+     */
+    val draft: KeyConfig.Rule = run {
+        val exist = MainActivity.instance?.cfg?.rule(code)
+        if (exist != null) exist.copy()
+        else KeyConfig.Rule(code).also { it.name = Keys.nameOf(code) }
+    }
 }
 
 class ActionPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {

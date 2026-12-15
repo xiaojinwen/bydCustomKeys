@@ -472,8 +472,7 @@ fun MainActivity.AddKeyScreenUi(s: AddKeyScreen) {
             if (i > 0) AppDivider()
             val used = cfg.rule(code) != null
             RowItem(onClick = {
-                cfg.ensure(code)
-                KeyConfig.save(this@AddKeyScreenUi, cfg)
+                // 直接进编辑页，不预先建规则：保存了才算配置
                 push(KeyEditScreen(code))
             }) {
                 Column(Modifier.weight(1f)) {
@@ -728,6 +727,7 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
     DpButton("保存", true, Modifier.padding(top = 10.dp)) {
         cfg.rules[s.code] = s.draft
         KeyConfig.save(this@KeyEditScreenUi, cfg)
+        tick.value++   // 首页按键列表在 key(tick) 里，不 tick 不会刷新
         popRoot()
     }
     DpButton("删除该按键", false, Modifier.padding(top = 10.dp), textColor = pal.warn) {
@@ -741,6 +741,7 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
             cfg.rules.remove(s.code)
             KeyConfig.save(this@KeyEditScreenUi, cfg)
             DpadAvcService.toast("已删除「$nm」")
+            tick.value++
             popRoot()
         }
     }

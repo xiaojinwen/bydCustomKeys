@@ -42,6 +42,18 @@ public final class BydCar {
 
     static void init(Context c) {
         ctx = c == null ? null : c.getApplicationContext();
+        logAcConsts();
+    }
+
+    /** 把车控关键常量的解析结果打进日志：车控不生效时一眼能看出是常量没找到 */
+    static void logAcConsts() {
+        DpadAvcService.logStatic("ac consts: MAIN=" + constInt(AC, -1, "AC_TEMPERATURE_MAIN")
+                + " DEPUTY=" + constInt(AC, -1, "AC_TEMPERATURE_DEPUTY")
+                + " OC=" + constInt(AC, -1, "AC_TEMPERATURE_UNIT_OC")
+                + " OF=" + constInt(AC, -1, "AC_TEMPERATURE_UNIT_OF")
+                + " SRC_UI=" + constInt(AC, -1, "AC_CTRL_SOURCE_UI_KEY")
+                + " SRC_VOICE=" + constInt(AC, -1, "AC_CTRL_SOURCE_VOICE")
+                + " SUCCESS=" + constInt(AC, -1, "AC_COMMAND_SUCCESS"));
     }
 
     static boolean usable() {
@@ -117,9 +129,26 @@ public final class BydCar {
      * @return 调用成功（不判断业务返回值）为 true
      */
     static boolean call(String cls, Object[] argv, String... names) {
+        return invoke(cls, argv, names) != null;
+    }
+
+    /**
+     * 空调类 set 接口返回 AC_COMMAND_*（成功=0，其余是 INVALID_VALUE / TIMEOUT / BUSY / FAILED）。
+     * 以前只要不抛异常就算成功，车机明确拒绝也会被记成"已执行"，所以单独判一下返回值。
+     */
+    private static boolean callAc(String cls, Object[] argv, String... names) {
+        Integer rc = invoke(cls, argv, names);
+        if (rc == null) {
+            return false;
+        }
+        return rc.intValue() == constInt(AC, 0, "AC_COMMAND_SUCCESS");
+    }
+
+    /** @return 方法返回值（int 化）；找不到方法或抛异常返回 null */
+    private static Integer invoke(String cls, Object[] argv, String... names) {
         Object dev = device(cls);
         if (dev == null) {
-            return false;
+            return null;
         }
         for (String name : names) {
             Method m = find(dev.getClass(), name, argv.length);
@@ -146,12 +175,12 @@ public final class BydCar {
                 }
                 Object r = m.invoke(dev, args);
                 DpadAvcService.logStatic("byd " + simple(cls) + "." + name + " -> " + r);
-                return true;
+                return Integer.valueOf(toInt(r));
             } catch (Throwable t) {
                 DpadAvcService.logStatic("byd " + simple(cls) + "." + name + " failed: " + cause(t));
             }
         }
-        return false;
+        return null;
     }
 
     private static int toInt(Object v) {
@@ -204,11 +233,11 @@ public final class BydCar {
     }
 
     static boolean ac(boolean on) {
-        return done(call(AC, new Object[]{Integer.valueOf(src())}, on ? "start" : "stop"));
+        return done(callAc(AC, new Object[]{Integer.valueOf(src())}, on ? "start" : "stop"));
     }
 
     static boolean acRear(boolean on) {
-        return done(call(AC, new Object[]{Integer.valueOf(src())},
+        return done(callAc(AC, new Object[]{Integer.valueOf(src())},
                 on ? "startRearAc" : "stopRearAc"));
     }
 
@@ -229,8 +258,8 @@ public final class BydCar {
     /** 风量 1~7 */
     static boolean acWind(int level) {
         int v = Math.max(1, Math.min(7, level));
-        boolean ok = done(call(AC, new Object[]{Integer.valueOf(src()), Integer.valueOf(v)},
-                "setAcWindLevel"));
+        boolean ok = callAc(AC, new Object[]{Integer.valueOf(src()), Integer.valueOf(v)},
+                "setAcWindLevel");
         if (ok) {
             lastWind = v;
         }
@@ -242,10 +271,18 @@ public final class BydCar {
         String name = "AC_TEMPERATURE_" + ("deputy".equals(area) ? "DEPUTY"
                 : ("rear".equals(area) ? "REAR" : "MAIN"));
         int id = constInt(AC, 0, name);
-        int unit = constInt(AC, 0, "AC_TEMPERATURE_UNIT_CELSIUS", "AC_TEMPERATURE_UNIT_C");
-        int ctrl = constInt(AC, 0, "AC_TEMPCTRL_SEPARATE_ON");
-        boolean ok = done(call(AC, new Object[]{Integer.valueOf(id), Integer.valueOf(celsius),
-                Integer.valueOf(ctrl), Integer.valueOf(unit)}, "setAcTemperature"));
+        // 单位：开放平台文档叫 AC_TEMPERATURE_UNIT_OC（摄氏）/ _OF（华氏）。
+        // 传错单位会被当成华氏，24℉ 直接越界，车机安静地拒绝 —— 这就是"上下键不调温度"的元凶之一
+        int unit = constInt(AC, 0,
+                "AC_TEMPERATURE_UNIT_OC", "AC_TEMPERATURE_UNIT_CELSIUS", "AC_TEMPERATURE_UNIT_C");
+        // 第三个参数是「控制途径」（触屏/语音），不是分控方式
+        int ctrl = src();
+        boolean ok = callAc(AC, new Object[]{Integer.valueOf(id), Integer.valueOf(celsius),
+                Integer.valueOf(ctrl), Integer.valueOf(unit)}, "setAcTemperature");
+        if (!ok) {
+            DpadAvcService.logStatic("acTemp 失败: area=" + area + " value=" + celsius
+                    + " type=" + id + " src=" + ctrl + " unit=" + unit);
+        }
         if (ok && !"deputy".equals(area) && !"rear".equals(area)) {
             lastTemp = celsius;
         }
@@ -339,7 +376,8 @@ public final class BydCar {
     /** 空调按上/下：主驾温度 ±1℃；返回调节后的摄氏值，失败返回 AC_READ_FAIL */
     static int acTempStep(int delta) {
         int cur = acTempRead();
-        if (cur == AC_READ_FAIL) {
+        // 读回来的不在 17~33 说明单位不是摄氏（或是华氏/带小数的放大值），信上次设置值
+        if (cur == AC_READ_FAIL || cur < 17 || cur > 33) {
             cur = lastTemp;
         }
         cur = Math.max(17, Math.min(33, cur + delta));
