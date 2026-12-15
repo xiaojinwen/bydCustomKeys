@@ -21,6 +21,8 @@ public final class CmdLib {
     public static final int K_TEXT = 3;
     /** 二级选择：先选车控开关名，再选开/关 */
     public static final int K_SWITCH = 4;
+    /** 触摸取点：进专门的页面点屏幕选坐标，也可以分开填 X / Y */
+    public static final int K_TAP = 5;
 
     public static final class Item {
         public final String group;
@@ -198,7 +200,8 @@ public final class CmdLib {
         no(G, "空白指令", "什么都不做，用于占位", true);
         txt(G, "变量:", "给智能场景用的变量", "模式=1", true);
         txt(G, "SHELL:", "root 执行命令", "input keyevent 3", true);
-        txt(G, "点击:", "模拟点击坐标", "500x300", true);
+        LIST.add(new Item(G, "点击:500x300", "点击:", "点屏幕选位置；X / Y 也能分开填",
+                true, K_TAP, null, 0, 0, 0, 0, ""));
 
         final String N = "不可用";
         no(N, "仪表亮度:10", "仪表亮度未开放", false);

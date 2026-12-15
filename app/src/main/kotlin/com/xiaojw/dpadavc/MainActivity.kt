@@ -922,6 +922,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             is LogScreen -> LogScreenUi(s)
             is SdkScreen -> SdkScreenUi(s)
             is FeatureListScreen -> FeatureListScreenUi(s)
+            is TapPickScreen -> TapPickScreenUi(s)
             is KeyEditScreen -> KeyEditScreenUi(s)
             is ActionPickerScreen -> ActionPickerUi(s)
             is ViewPickerScreen -> ViewPickerUi(s)
@@ -982,6 +983,13 @@ class SdkScreen : Screen() {
 
 class FeatureListScreen : Screen() {
     override val title = "车控功能清单"
+}
+
+/** 触摸取点：点屏幕选坐标，也可以分别填 X / Y */
+class TapPickScreen(val list: CmdListScreen) : Screen() {
+    override val title = "点击坐标"
+    var x by mutableStateOf(1080 / 2)
+    var y by mutableStateOf(1920 / 2)
 }
 
 class KeyEditScreen(val code: Int) : Screen() {

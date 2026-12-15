@@ -5,10 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1384,6 +1389,7 @@ fun MainActivity.CmdListScreenUi(s: CmdListScreen) {
                         it.kind == CmdLib.K_TEXT ->
                             if (CmdLib.isAppArg(it.prefix)) "选应用" else "填写"
                         it.kind == CmdLib.K_SWITCH -> "开关"
+                        it.kind == CmdLib.K_TAP -> "选点"
                         else -> "添加"
                     },
                     fontSize = 12.sp,
@@ -1431,18 +1437,102 @@ private fun MainActivity.pickCmdItem(s: CmdListScreen, it: CmdLib.Item) {
             }
         }
         CmdLib.K_SWITCH -> showSwitchSheet { cmd -> deliverCmd(s, cmd) }
+        CmdLib.K_TAP -> push(TapPickScreen(s))
     }
 }
 
-private fun MainActivity.deliverCmd(s: CmdListScreen, cmd: String) {
+private fun MainActivity.deliverCmd(s: CmdListScreen, cmd: String, extraPop: Int = 0) {
     val sink = s.sink
     if (sink != null) {
         sink.append(cmd)
         val brief = if (cmd.length > 18) cmd.substring(0, 18) + "…" else cmd
         DpadAvcService.toast("已加：$brief")
-        pop()
+        // 中间多压了一层页面（选点页）时，要连着退回构建页
+        repeat(1 + extraPop) { pop() }
     } else if (s.edit != null) {
         applyAction(s.edit, s.gesture, "cmd:$cmd")
+    }
+}
+
+@Composable
+fun MainActivity.TapPickScreenUi(s: TapPickScreen) {
+    val pal = LocalPal.current
+    var xText by remember { mutableStateOf(s.x.toString()) }
+    var yText by remember { mutableStateOf(s.y.toString()) }
+    var origin by remember { mutableStateOf(androidx.compose.ui.unit.IntOffset.Zero) }
+    val marker = 11.dp
+    val xi = xText.toIntOrNull() ?: -1
+    val yi = yText.toIntOrNull() ?: -1
+
+    AppCard {
+        SectionText("点一下要点的位置")
+        androidx.compose.foundation.layout.Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .height(300.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .background(pal.sub.c().copy(alpha = 0.08f))
+                .onGloballyPositioned {
+                    val p = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero)
+                    origin = androidx.compose.ui.unit.IntOffset(
+                        p.x.toInt(), p.y.toInt()
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { off ->
+                        xText = (origin.x + off.x).toInt().toString()
+                        yText = (origin.y + off.y).toInt().toString()
+                    }
+                }
+        ) {
+            if (xi >= 0 && yi >= 0) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(xi - origin.x, yi - origin.y) }
+                        .size(marker)
+                        .offset { androidx.compose.ui.unit.IntOffset(-marker.roundToPx() / 2, -marker.roundToPx() / 2) }
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(pal.accent.c())
+                )
+            }
+            Text(
+                if (xi >= 0 && yi >= 0) "X " + xi + "   Y " + yi else "点这里取坐标",
+                modifier = Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(10.dp),
+                fontSize = 12.sp, color = pal.sub.c()
+            )
+        }
+        HintText(
+            "点一下上面那块区域，就会记下那一点的屏幕坐标（只是取值，不会真的点出去）。" +
+                "也可以直接在下面分开填 X / Y。",
+            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+        )
+    }
+
+    AppCard {
+        SectionText("坐标（屏幕像素）")
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("X", fontSize = 12.sp, color = pal.sub.c())
+                AppInput("横坐标", xText, { xText = it.filter { c -> c.isDigit() } })
+            }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text("Y", fontSize = 12.sp, color = pal.sub.c())
+                AppInput("纵坐标", yText, { yText = it.filter { c -> c.isDigit() } })
+            }
+        }
+    }
+
+    DpButton("确定添加", true, Modifier.padding(top = 10.dp)) {
+        val x = xText.toIntOrNull()
+        val y = yText.toIntOrNull()
+        if (x == null || y == null || x <= 0 || y <= 0) {
+            DpadAvcService.toast("先点一下区域，或者把 X / Y 填好")
+            return@DpButton
+        }
+        s.x = x
+        s.y = y
+        deliverCmd(s.list, "点击:" + x + "x" + y, 1)
     }
 }
 
