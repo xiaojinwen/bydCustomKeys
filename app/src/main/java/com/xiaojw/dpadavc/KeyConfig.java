@@ -24,7 +24,7 @@ public final class KeyConfig {
     public static final String COND_PKG = "pkg";
 
     /** 配置格式版本。导入时用它挡住「来自更新版本模块」的文件 */
-    public static final int API = 4;
+    public static final int API = 5;
     /** 导出文件的格式标识，防止把别的 App 的 json 当配置导入 */
     public static final String FORMAT = "dpadavc-keys";
 
@@ -64,6 +64,8 @@ public final class KeyConfig {
          * 其余键可在编辑页单独打开。
          */
         public boolean fast = false;
+        /** 这条映射是否启用；关掉后等同没配过，键回到原车功能（配置本身保留） */
+        public boolean enabled = true;
 
         public Rule(int code) {
             this.code = code;
@@ -77,6 +79,7 @@ public final class KeyConfig {
             r.lng = lng;
             r.cond = cond;
             r.fast = fast;
+            r.enabled = enabled;
             r.pkgs.addAll(pkgs);
             return r;
         }
@@ -211,6 +214,9 @@ public final class KeyConfig {
                 if (r.fast) {
                     o.put("fast", true);
                 }
+                if (!r.enabled) {
+                    o.put("off", true);
+                }
                 if (r.pkgs != null && !r.pkgs.isEmpty()) {
                     o.put("pkgs", new org.json.JSONArray(r.pkgs));
                 }
@@ -287,6 +293,7 @@ public final class KeyConfig {
                 String cond = o.optString("cond", COND_ANY);
                 r.cond = COND_AVC.equals(cond) ? COND_AVC : (COND_PKG.equals(cond) ? COND_PKG : COND_ANY);
                 r.fast = o.optBoolean("fast", false);
+                r.enabled = !o.optBoolean("off", false);
                 r.pkgs.clear();
                 org.json.JSONArray pa = o.optJSONArray("pkgs");
                 if (pa != null) {

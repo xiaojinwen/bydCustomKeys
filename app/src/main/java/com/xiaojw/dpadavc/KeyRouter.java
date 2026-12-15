@@ -67,6 +67,10 @@ final class KeyRouter {
         KeyConfig cfg = KeyConfig.load(svc);
         int code = e.getKeyCode();
         KeyConfig.Rule rule = cfg.enabled ? cfg.rule(code) : null;
+        if (rule != null && !rule.enabled) {
+            // 这条映射被单独停用了：当成没配过，键回到原车功能（配置还留着，随时能开回来）
+            rule = null;
+        }
 
         // 空调模式（指令进入的临时模式）优先级最高：方向键全局调温度/风量并续签，
         // 中间键 = 空调开关；其余键不拦截、照常走原逻辑
@@ -103,7 +107,7 @@ final class KeyRouter {
                 int base = Keys.baseOfLp(code);
                 if (base > 0) {
                     KeyConfig.Rule br = cfg.rule(base);
-                    if (br != null && KeyConfig.filled(br.lng)) {
+                    if (br != null && br.enabled && KeyConfig.filled(br.lng)) {
                         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
                             markLong(base);
                             DpadAvcService.logStatic("key " + code + " LP -> " + base + " 长按");
@@ -184,7 +188,7 @@ final class KeyRouter {
                             }
                             stRef.longFired = true;
                             KeyConfig.Rule now = KeyConfig.load(svc).rule(code);
-                            if (now != null) {
+                            if (now != null && now.enabled) {
                                 fire(now, 3, code);
                             }
                         }
@@ -230,7 +234,7 @@ final class KeyRouter {
                         }
                         stRef.singlePending = false;
                         KeyConfig.Rule now = KeyConfig.load(svc).rule(code);
-                        if (now != null) {
+                        if (now != null && now.enabled) {
                             fire(now, 1, code);
                         }
                     }

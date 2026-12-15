@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,9 +50,12 @@ fun MainActivity.HomeScreenUi(s: HomeScreen) {
             SectionText("运行状态")
             val on = accessibilityOn()
             KvRow("无障碍服务", if (on) "已连接" else "未启用", if (on) pal.ok else pal.warn)
+            val off = cfg.rules.values.count { !it.enabled }
             KvRow(
                 "按键映射",
-                cfg.rules.size.toString() + " 个" + (if (cfg.enabled) "" else " · 引擎已关"),
+                cfg.rules.size.toString() + " 个" +
+                    (if (off > 0) " · 停用 $off 个" else "") +
+                    (if (cfg.enabled) "" else " · 引擎已关"),
                 if (cfg.enabled) pal.sub else pal.warn
             )
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -236,13 +240,20 @@ private fun MainActivity.KeysCard() {
 @Composable
 private fun MainActivity.RuleRow(r: KeyConfig.Rule) {
     val pal = LocalPal.current
-    RowItem(onClick = { push(KeyEditScreen(r.code)) }) {
-        Column(Modifier.weight(1f)) {
+    // 注意：不能给整个 RowItem 加 onClick —— 那会把 Switch 的触摸也吃掉（点开关会跳进编辑页）。
+    // 点击区只放在左半边文字上，开关自己独立响应。
+    RowItem {
+        Column(
+            Modifier
+                .weight(1f)
+                .clickable { push(KeyEditScreen(r.code)) }
+        ) {
             Row {
                 Text(
                     if (r.name.isNullOrEmpty()) Keys.nameOf(r.code) else r.name!!,
                     modifier = Modifier.weight(1f),
-                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.text.c()
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    color = if (r.enabled) pal.text.c() else pal.muted.c()
                 )
                 Text("键值 " + r.code, fontSize = 11.sp, color = pal.muted2.c())
             }
@@ -251,7 +262,12 @@ private fun MainActivity.RuleRow(r: KeyConfig.Rule) {
                 fontSize = 12.sp, lineHeight = 17.sp, color = pal.sub.c()
             )
         }
-        Text("›", modifier = Modifier.padding(start = 8.dp), fontSize = 20.sp, color = pal.muted2.c())
+        // 行内直接开关这条映射：关掉不删配置，键回原车功能
+        Switch(checked = r.enabled, onCheckedChange = {
+            r.enabled = it
+            KeyConfig.save(this@RuleRow, cfg)
+            tick.value++
+        })
     }
 }
 
@@ -267,7 +283,8 @@ private fun MainActivity.shortLabel(action: String): String {
 
 private fun MainActivity.summary(r: KeyConfig.Rule): String {
     val sb = StringBuilder()
-    sb.append("单击 ").append(shortLabel(r.single))
+    sb.append(if (r.enabled) "单击 " else "（已停用）单击 ")
+    sb.append(shortLabel(r.single))
     // 中间键不判断双击，写“双击 指令:静音”会让人以为真能双击
     if (isMidKeyCode(r.code)) sb.append("\n双击 不判断（按下即执行）")
     else sb.append("\n双击 ").append(shortLabel(r.dbl))
@@ -622,6 +639,19 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
             { s.draft.name = it },
             Modifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
         )
+    }
+    AppCard {
+        // draft.enabled 是普通 Java 字段，靠本地 tick 驱动开关
+        val onTick = remember { mutableIntStateOf(0) }
+        onTick.intValue
+        SwitchRow(
+            "启用这个按键",
+            "关掉后按这个键恢复原车功能，配置保留随时能开回来；首页列表里也能直接开关",
+            s.draft.enabled
+        ) {
+            s.draft.enabled = it
+            onTick.intValue++
+        }
     }
     AppCard {
         SectionText("生效条件")
