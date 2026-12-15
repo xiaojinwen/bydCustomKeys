@@ -3,6 +3,7 @@ package com.xiaojw.dpadavc
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -235,22 +236,45 @@ private fun MainActivity.KeysCard() {
             )
         }
     }
+    if (!cfg.rules.isEmpty()) {
+        HintText(
+            "点一行进入编辑；长按一行弹出删除菜单，点删除立即生效。",
+            Modifier.padding(start = 6.dp, top = 4.dp)
+        )
+    }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun MainActivity.RuleRow(r: KeyConfig.Rule) {
     val pal = LocalPal.current
+    val label = if (r.name.isNullOrEmpty()) Keys.nameOf(r.code) else r.name!!
     // 注意：不能给整个 RowItem 加 onClick —— 那会把 Switch 的触摸也吃掉（点开关会跳进编辑页）。
     // 点击区只放在左半边文字上，开关自己独立响应。
     RowItem {
         Column(
             Modifier
                 .weight(1f)
-                .clickable { push(KeyEditScreen(r.code)) }
+                .combinedClickable(
+                    onClick = { push(KeyEditScreen(r.code)) },
+                    // 长按弹删除菜单，点删除立即生效（不再二次确认）
+                    onLongClick = {
+                        showSheet("「" + label + "」") {
+                            OptionRow("删除这条映射（立即生效）") {
+                                closeSheet()
+                                if (cfg.rules.remove(r.code) != null) {
+                                    KeyConfig.save(this@RuleRow, cfg)
+                                    tick.value++
+                                    DpadAvcService.toast("已删除「" + label + "」")
+                                }
+                            }
+                        }
+                    }
+                )
         ) {
             Row {
                 Text(
-                    if (r.name.isNullOrEmpty()) Keys.nameOf(r.code) else r.name!!,
+                    label,
                     modifier = Modifier.weight(1f),
                     fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     color = if (r.enabled) pal.text.c() else pal.muted.c()
