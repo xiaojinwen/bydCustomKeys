@@ -492,15 +492,60 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         tick.intValue++
     }
 
+    /**
+     * 打开系统无障碍设置。
+     * DiLink 上这个入口时常被裁掉或点了没反应，所以按「标准 action → 车机设置 → 显式组件」逐级兜底，
+     * 全都打不开时提示改用一键启用（root）。
+     */
     fun openAccessibility() {
-        try {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (t: Throwable) {
+        val intents = listOf(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            Intent("android.settings.ACCESSIBILITY_SETTINGS"),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (i in intents) {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
+                startActivity(i)
+                return
             } catch (_: Throwable) {
             }
         }
+        val comps = listOf(
+            "com.android.settings/.Settings\$AccessibilitySettingsActivity",
+            "com.android.settings/.accessibility.AccessibilitySettings",
+            "com.android.settings/.Settings",
+            "com.byd.carsettings/.MainActivity"
+        )
+        for (c in comps) {
+            val cn = android.content.ComponentName.unflattenFromString(c) ?: continue
+            try {
+                startActivity(Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        uiLog("openAccessibility failed")
+        DpadAvcService.toast("打不开系统设置页，用「一键启用」试试")
+    }
+
+    /** root 一键启用无障碍（模块自带 su），结果用 toast 回显 */
+    fun enableA11yByRoot() {
+        if (DpadAvcService.running()) {
+            DpadAvcService.toast("无障碍已经在运行了")
+            return
+        }
+        DpadAvcService.toast("正在申请 root 授权…")
+        Thread {
+            val err = A11y.enableByRoot()
+            runOnUiThread {
+                uiLog("a11y root enable -> " + (err ?: "ok"))
+                DpadAvcService.toast(
+                    if (err == null) "已启用无障碍，2 秒后自动生效" else err
+                )
+                tick.intValue++
+            }
+        }.start()
     }
 
     // ---------------- 应用清单（应用选择器数据源） ----------------
@@ -838,6 +883,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
     fun ScreenBody(s: Screen) {
         when (s) {
             is HomeScreen -> HomeScreenUi(s)
+            is SettingsScreen -> SettingsScreenUi(s)
             is BackupScreen -> BackupScreenUi(s)
             is AddKeyScreen -> AddKeyScreenUi(s)
             is LearnScreen -> LearnScreenUi(s)
@@ -873,6 +919,11 @@ open class Screen {
 }
 
 class HomeScreen : Screen()
+
+class SettingsScreen : Screen() {
+    override val title = "设置"
+}
+
 class BackupScreen : Screen() {
     override val title = "配置备份"
 }

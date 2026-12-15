@@ -29,6 +29,12 @@ import androidx.compose.ui.unit.sp
 
 // ================= 首页 =================
 
+/** 动作选择器里的常用指令：点一下直接绑定，省掉「进构建器 → 选分类 → 填参数」 */
+private val QUICK_CMDS = listOf(
+    "静音", "解除静音", "空调开关", "空调模式切换",
+    "360前视角", "360后视角", "360左视角", "360右视角", "上一曲", "下一曲"
+)
+
 @Composable
 fun MainActivity.HomeScreenUi(s: HomeScreen) {
     val pal = LocalPal.current
@@ -37,57 +43,81 @@ fun MainActivity.HomeScreenUi(s: HomeScreen) {
     // ★ key(tick)：cfg 是普通 Java 字段（非 Compose 状态），下面的卡片是无参扩展
     //   Composable / 记忆化 lambda，会被强跳过（strong skipping 按 receiver 实例
     //   记忆化），导致改了 cfg 也不刷新；用 key 包住让 tick 变化时整棵卡片树强制重建。
+    //   带开关动画的卡片（内置功能）在「设置」页，走参数化重组，不放 key 块里。
     key(tick.intValue) {
-        // 运行状态
         AppCard {
             SectionText("运行状态")
             val on = accessibilityOn()
             KvRow("无障碍服务", if (on) "已连接" else "未启用", if (on) pal.ok else pal.warn)
-            KvRow("按键引擎", if (cfg.enabled) "已启用" else "已关闭", if (cfg.enabled) pal.accent else pal.sub)
-            KvRow("已配置按键", cfg.rules.size.toString() + " 个", pal.sub)
+            KvRow(
+                "按键映射",
+                cfg.rules.size.toString() + " 个" + (if (cfg.enabled) "" else " · 引擎已关"),
+                if (cfg.enabled) pal.sub else pal.warn
+            )
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                DpButton(if (on) "无障碍设置" else "去开启无障碍", !on, Modifier.weight(1f)) {
-                    openAccessibility()
-                }
-                DpButton("按键测试", false, Modifier
-                    .weight(1f)
-                    .padding(start = 10.dp)) {
-                    push(TestScreen())
+                if (on) {
+                    DpButton("无障碍设置", false, Modifier.weight(1f)) { openAccessibility() }
+                    DpButton("按键测试", false, Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp)) { push(TestScreen()) }
+                } else {
+                    DpButton("去开启无障碍", true, Modifier.weight(1f)) { openAccessibility() }
+                    DpButton("一键启用", false, Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp)) { enableA11yByRoot() }
                 }
             }
         }
-
-        // 引擎
+        KeysCard()
+        CommandCard()
         AppCard {
-            SectionText("引擎")
-            SwitchRow("启用自定义按键", "", cfg.enabled) {
-                cfg.enabled = it
-                KeyConfig.save(this@HomeScreenUi, cfg)
-                tick.value++
-            }
-            AppDivider()
-            StepperRow("双击间隔", cfg.doubleMs, 20, 20, 800) {
-                cfg.doubleMs = it
-                KeyConfig.save(this@HomeScreenUi, cfg)
-                tick.value++
-            }
-            AppDivider()
-            StepperRow("长按阈值", cfg.longMs, 20, 200, 2000) {
-                cfg.longMs = it
-                KeyConfig.save(this@HomeScreenUi, cfg)
-                tick.value++
-            }
+            NavRow("设置", "引擎参数 · 内置功能 · 工具 · 备份") { push(SettingsScreen()) }
         }
+        FooterText()
+    }
+}
 
-        // 内置功能卡在 key 块外：参数变化即重组，保住 miuix 开关的过渡动画
-        BuiltinCard(
-            cfg.avcDefault, cfg.midPlay, cfg.acKnob, cfg.speakOn, cfg.midKey
+/** 设置页：把原来堆在首页的引擎参数、内置功能、工具都收进来 */
+@Composable
+fun MainActivity.SettingsScreenUi(s: SettingsScreen) {
+    tick.value
+    key(tick.intValue) {
+        EngineCard()
+    }
+    // 内置功能卡走参数化重组（不放 key 块里），保住 miuix 开关的过渡动画
+    BuiltinCard(
+        cfg.avcDefault, cfg.midPlay, cfg.acKnob, cfg.speakOn, cfg.midKey
+    )
+    key(tick.intValue) {
+        ToolsCard()
+        HintText(
+            "这里的开关都是「不需要配置就生效」的增强，关掉即完全还给原车。" +
+                "按键映射本身在首页，改完即时生效，不用重启。",
+            Modifier.padding(start = 6.dp, top = 4.dp)
         )
-        key(tick.intValue) {
-            KeysCard()
-            CommandCard()
-            ToolsCard()
-            FooterText()
+    }
+}
+
+@Composable
+private fun MainActivity.EngineCard() {
+    AppCard {
+        SectionText("引擎")
+        SwitchRow("启用自定义按键", "关掉后所有按键都保持原车功能", cfg.enabled) {
+            cfg.enabled = it
+            KeyConfig.save(this@EngineCard, cfg)
+            tick.value++
+        }
+        AppDivider()
+        StepperRow("双击间隔", cfg.doubleMs, 20, 20, 800) {
+            cfg.doubleMs = it
+            KeyConfig.save(this@EngineCard, cfg)
+            tick.value++
+        }
+        AppDivider()
+        StepperRow("长按阈值", cfg.longMs, 20, 200, 2000) {
+            cfg.longMs = it
+            KeyConfig.save(this@EngineCard, cfg)
+            tick.value++
         }
     }
 }
@@ -227,7 +257,9 @@ private fun MainActivity.shortLabel(action: String): String {
 private fun MainActivity.summary(r: KeyConfig.Rule): String {
     val sb = StringBuilder()
     sb.append("单击 ").append(shortLabel(r.single))
-    sb.append("\n双击 ").append(shortLabel(r.dbl))
+    // 中间键不判断双击，写“双击 指令:静音”会让人以为真能双击
+    if (isMidKeyCode(r.code)) sb.append("\n双击 不判断（按下即执行）")
+    else sb.append("\n双击 ").append(shortLabel(r.dbl))
     sb.append("　长按 ").append(shortLabel(r.lng))
     if (KeyConfig.COND_AVC == r.cond) sb.append("\n仅 360 影像界面生效")
     if (KeyConfig.COND_PKG == r.cond && r.pkgs.isNotEmpty()) {
@@ -358,25 +390,9 @@ private fun MainActivity.ToolsCard() {
 @Composable
 private fun MainActivity.FooterText() {
     val pal = LocalPal.current
-    val sb = StringBuilder()
-    sb.append("没配过的按键一律保持系统原功能，只有下面的内置功能例外，都可以关掉。")
-    sb.append(
-        if (cfg.avcDefault) "\n360 影像界面：上/下 = 前视/后视循环，左/右 = 左视/右视。"
-        else "\n360 影像界面切视角：已关闭。"
-    )
-    sb.append(
-        if (cfg.acKnob)
-            "\n空调界面：上/下 = 主驾温度 ±1℃，左/右 = 风量 ±1 档。"
-        else "\n空调方向键调节：已关闭。"
-    )
-    sb.append("\n空调模式：给任意按键配上「空调模式切换」指令，执行后进入——期间任何界面方向键调温度/风量、中间键 = 空调开关，10 秒无操作自动退出，再执行一次指令立即退出。")
-    sb.append(if (cfg.speakOn) "\n执行后语音播报：开。" else "\n执行后语音播报：关。")
-    sb.append(
-        "\n中间键（键值 " + cfg.midKey + "）：" + (if (cfg.midPlay) "播放/暂停" else "保持原车功能") +
-            "；单击不判断双击，按下即触发。"
-    )
     Text(
-        sb.toString(),
+        "没配过的按键一律保持原车功能。\n" +
+            "360 影像、空调方向键、中间键这些内置增强都在「设置」里，可以单独关掉。",
         modifier = Modifier.padding(start = 6.dp, top = 4.dp),
         fontSize = 12.sp, lineHeight = 17.sp, color = pal.muted.c()
     )
@@ -720,6 +736,7 @@ private fun MainActivity.GestureRow(s: KeyEditScreen, name: String, action: Stri
 
 @Composable
 fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
+    val pal = LocalPal.current
     AppCard {
         SectionText("基础")
         PickRow("未设置（保持原功能）", "由 root 重放原键值") { applyAction(s.edit, s.gesture, "") }
@@ -738,6 +755,24 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
     }
     AppCard {
         SectionText("指令")
+        // 常用指令直接点：省掉「进构建器 → 选分类 → 填参数」那一串
+        Text(
+            "常用（点一下即绑定）",
+            modifier = Modifier.padding(start = 14.dp, top = 2.dp),
+            fontSize = 12.sp, color = pal.sub.c()
+        )
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            QUICK_CMDS.forEachIndexed { i, c ->
+                DpChip(c, false, if (i == 0) Modifier else Modifier.padding(start = 8.dp)) {
+                    applyAction(s.edit, s.gesture, "cmd:$c")
+                }
+            }
+        }
+        AppDivider()
         PickRow("配置指令", "从列表里选，带参数的直接选值，不用敲语法") {
             val cur = when (s.gesture) {
                 1 -> s.edit.draft.single
