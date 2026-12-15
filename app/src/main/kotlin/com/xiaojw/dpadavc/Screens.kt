@@ -648,7 +648,7 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
         onTick.intValue
         SwitchRow(
             "启用这个按键",
-            "关掉后按这个键恢复原车功能，配置保留随时能开回来；首页列表里也能直接开关",
+            "关掉后这个键完全不拦截（连内置的中间键 / 360 / 空调也不接管），配置保留随时能开回来；首页列表也能直接开关",
             s.draft.enabled
         ) {
             s.draft.enabled = it

@@ -67,13 +67,10 @@ final class KeyRouter {
         KeyConfig cfg = KeyConfig.load(svc);
         int code = e.getKeyCode();
         KeyConfig.Rule rule = cfg.enabled ? cfg.rule(code) : null;
-        if (rule != null && !rule.enabled) {
-            // 这条映射被单独停用了：当成没配过，键回到原车功能（配置还留着，随时能开回来）
-            rule = null;
-        }
 
         // 空调模式（指令进入的临时模式）优先级最高：方向键全局调温度/风量并续签，
-        // 中间键 = 空调开关；其余键不拦截、照常走原逻辑
+        // 中间键 = 空调开关；其余键不拦截、照常走原逻辑。
+        // 它是用户显式开启的模式，不受单键停用影响。
         if (AcMode.on()) {
             if (isMidKey(code, cfg)) {
                 if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
@@ -86,6 +83,13 @@ final class KeyRouter {
                 AcMode.renew();
                 return acKnob(cfg, code, e);
             }
+        }
+
+        if (rule != null && !rule.enabled) {
+            // 这条映射被单独停用：不是"吞掉不响应"，而是**完全不接管** —— 内置的中间键/空调/360
+            // 也一并不碰，按键原样交给系统。不然用户会觉得"关了还在劫持"。
+            cancel(code);
+            return false;
         }
 
         // 内置功能：中间键（出厂是静音）改成播放/暂停；该键配了动作时以配置优先
@@ -255,12 +259,27 @@ final class KeyRouter {
         return rule.fast;
     }
 
+    /** 映射被停用时清掉这个键还没执行的手势任务，避免停用后还冒出一次单击/长按 */
+    private void cancel(int code) {
+        Integer key = Integer.valueOf(code);
+        State st = states.get(key);
+        if (st == null) {
+            return;
+        }
+        if (st.longTask != null) {
+            h.removeCallbacks(st.longTask);
+        }
+        if (st.singleTask != null) {
+            h.removeCallbacks(st.singleTask);
+        }
+        states.remove(key);
+    }
+
     /**
      * 长按已经由别的路径触发（LP 键值 / repeat 兜底）时，标记出来并清掉待发任务，
      * 免得抬手再补一个单击。
      */
-    private void markLong(int code) {
-        Integer key = Integer.valueOf(code);
+    private void markLong(int code) {        Integer key = Integer.valueOf(code);
         State st = states.get(key);
         if (st == null) {
             st = new State();
