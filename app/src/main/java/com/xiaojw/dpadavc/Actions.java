@@ -99,7 +99,7 @@ public final class Actions {
             return "注入按键·" + Keys.nameOf(toInt(arg, 0));
         }
         if ("orig".equals(type)) {
-            return "重放原按键";
+            return "强制原车功能";
         }
         if ("sh".equals(type)) {
             return "执行命令·" + arg;

@@ -312,7 +312,7 @@ private fun MainActivity.isMidKeyCode(code: Int): Boolean =
     code == cfg.midKey || (Keys.isMidCode(cfg.midKey) && Keys.isMidCode(code))
 
 private fun MainActivity.shortLabel(action: String): String {
-    if (!KeyConfig.filled(action)) return "—"
+    if (!KeyConfig.filled(action)) return "不接管"
     if (Actions.NONE == action) return "拦截"
     return Actions.label(action)
 }
@@ -936,18 +936,24 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
     // 只有指令表达不了的动作才放在这里
     AppCard {
         SectionText("特殊动作")
-        PickRow("未设置（保持原功能）", "由 root 重放原键值") {
+        PickRow("不接管（原车照常响应）", "这个手势不掺和，事件直接交给系统") {
             applyAction(s.edit, s.gesture, "")
         }
         AppDivider()
-        PickRow("拦截（无动作）", "吞掉该手势，系统不响应") {
-            applyAction(s.edit, s.gesture, Actions.NONE)
-        }
-        AppDivider()
-        PickRow("重放原按键", "由 root 注入原键值，保留系统功能") {
+        PickRow("强制原车功能（root 重放）", "先拦下再用 root 原样注入，连内置接管也跳过") {
             applyAction(s.edit, s.gesture, "orig")
         }
+        AppDivider()
+        PickRow("拦截（什么都不做）", "吞掉该手势，系统和原车都收不到") {
+            applyAction(s.edit, s.gesture, Actions.NONE)
+        }
     }
+    HintText(
+        "「不接管」和「强制原车功能」不一样：不接管只是我们不掺和，键可能先被内置功能吃掉" +
+            "（中间键变成播放/暂停、360 界面的方向键切视角、空调界面的方向键调温度）；" +
+            "强制原车功能是先把键拦下来再用 root 原样注入，保证原车自己处理，需要 root 权限。",
+        Modifier.padding(start = 6.dp, top = 6.dp)
+    )
 
     AppCard {
         SectionText("高级")
