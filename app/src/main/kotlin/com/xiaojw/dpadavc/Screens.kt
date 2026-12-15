@@ -505,12 +505,18 @@ fun MainActivity.TestScreenUi(s: TestScreen) {
                         color = pal.accent.c()
                     )
                     Text(
-                        Keys.nameOf(code),
+                        Keys.nameOf(code) + if (testLong.contains(code)) "  ·  有重复上报" else "",
                         modifier = Modifier.padding(start = 10.dp),
                         fontSize = 14.sp, color = pal.text.c()
                     )
                 }
             }
+            Text(
+                "带「有重复上报」的键是按住会持续上报，长按判定走计时器；" +
+                    "没带的键长按多半改发另一个 LP 键值（如 268→269），已按基础键的长按动作自动接管。",
+                modifier = Modifier.padding(top = 8.dp),
+                fontSize = 11.sp, lineHeight = 16.sp, color = pal.muted.c()
+            )
         }
     }
 }

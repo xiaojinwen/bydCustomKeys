@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
     val inTest = mutableStateOf(false)
     var learnForMid = false
     val testRows = mutableStateListOf<Int>()
+    /** 测试页：出现过重复事件（repeat>0）的键 —— 说明这个键靠 repeat 上报长按；没有的则是 LP 键值车型 */
+    val testLong = mutableStateListOf<Int>()
     /** 当前弹出的 sheet；null = 无弹窗 */
     var sheet by mutableStateOf<SheetSpec?>(null)
     /** 应用清单缓存 */
@@ -251,9 +253,12 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             replaceTop(KeyEditScreen(code))
             return
         }
-        if (inTest.value && action == KeyEvent.ACTION_DOWN && repeat == 0) {
-            testRows.add(code)
-            while (testRows.size > 14) testRows.removeAt(0)
+        if (inTest.value && action == KeyEvent.ACTION_DOWN) {
+            if (!testRows.contains(code)) {
+                testRows.add(code)
+                while (testRows.size > 14) testRows.removeAt(0)
+            }
+            if (repeat > 0 && !testLong.contains(code)) testLong.add(code)
         }
     }
 

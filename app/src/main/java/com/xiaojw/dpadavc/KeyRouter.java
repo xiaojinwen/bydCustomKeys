@@ -30,6 +30,8 @@ final class KeyRouter {
     }
 
     private static final class State {
+        /** 这个键当前是否处于按下状态（不看 repeatCount，有的车机会直接从 repeat>0 开始） */
+        boolean down;
         boolean longFired;
         boolean doubleFired;
         boolean singlePending;
@@ -95,12 +97,18 @@ final class KeyRouter {
         }
 
         if (rule == null) {
-            // 某些键长按会额外上报 LP 键值，基础键配了长按就把 LP 一起吞掉，避免冒出原功能
+            // 这台车有些键长按不上报 repeat，而是另发一个 LP 键值（268→269、290→312 …）。
+            // 基础键配了长按就在这里直接执行长按动作，否则 LP 只是被吞掉，用户会觉得长按没反应
             if (cfg.enabled) {
                 int base = Keys.baseOfLp(code);
                 if (base > 0) {
                     KeyConfig.Rule br = cfg.rule(base);
                     if (br != null && KeyConfig.filled(br.lng)) {
+                        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                            markLong(base);
+                            DpadAvcService.logStatic("key " + code + " LP -> " + base + " 长按");
+                            fire(br, 3, base);
+                        }
                         return true;
                     }
                 }
@@ -140,46 +148,64 @@ final class KeyRouter {
         }
         int action = e.getAction();
 
-        if (action == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-            if (st.singlePending) {
-                // 双击窗口内的第二次按下
-                h.removeCallbacks(st.singleTask);
-                st.singlePending = false;
-                st.doubleFired = true;
-                fire(rule, 2, code);
-            } else {
-                st.doubleFired = false;
-            }
-            st.longFired = false;
-            if (st.longTask != null) {
-                h.removeCallbacks(st.longTask);
-                st.longTask = null;
-            }
-            if (KeyConfig.filled(rule.lng)) {
-                final State stRef = st;
-                st.longTask = new Runnable() {
-                    @Override
-                    public void run() {
-                        if (stRef.doubleFired || stRef.singlePending) {
-                            return;
-                        }
-                        stRef.longFired = true;
-                        KeyConfig.Rule now = KeyConfig.load(svc).rule(code);
-                        if (now != null) {
-                            fire(now, 3, code);
-                        }
+        if (action == KeyEvent.ACTION_DOWN) {
+            // 有的车机第一次按下就带 repeat>0（或 reset() 把状态清了），
+            // 只看 repeat==0 会漏掉整段长按，所以以「是否已按下」为准
+            boolean start = e.getRepeatCount() == 0 || !st.down;
+            if (start) {
+                st.down = true;
+                if (st.singlePending) {
+                    // 双击窗口内的第二次按下
+                    h.removeCallbacks(st.singleTask);
+                    st.singlePending = false;
+                    st.doubleFired = true;
+                    fire(rule, 2, code);
+                } else {
+                    st.doubleFired = false;
+                }
+                st.longFired = false;
+                if (st.longTask != null) {
+                    h.removeCallbacks(st.longTask);
+                    st.longTask = null;
+                }
+                if (KeyConfig.filled(rule.lng)) {
+                    if (e.getRepeatCount() > 0) {
+                        // 已经是重复事件：这个键早就在按着了，直接算长按
+                        st.longFired = true;
+                        fire(rule, 3, code);
+                        return;
                     }
-                };
-                h.postDelayed(st.longTask, cfg.longMs);
+                    final State stRef = st;
+                    st.longTask = new Runnable() {
+                        @Override
+                        public void run() {
+                            if (stRef.doubleFired || stRef.singlePending) {
+                                return;
+                            }
+                            stRef.longFired = true;
+                            KeyConfig.Rule now = KeyConfig.load(svc).rule(code);
+                            if (now != null) {
+                                fire(now, 3, code);
+                            }
+                        }
+                    };
+                    h.postDelayed(st.longTask, cfg.longMs);
+                }
+                return;
+            }
+            // 按住期间的重复事件：正常情况下计时器会自己到点；
+            // 若计时器被 reset() 等清掉（longTask==null），这里补一次长按，别让手势白按
+            if (!st.longFired && st.longTask == null && KeyConfig.filled(rule.lng)) {
+                st.longFired = true;
+                DpadAvcService.logStatic("key " + code + " 重复事件 -> 补触发长按 (repeat="
+                        + e.getRepeatCount() + ")");
+                fire(rule, 3, code);
             }
             return;
         }
 
-        if (action == KeyEvent.ACTION_DOWN) {
-            return; // 长按重复事件
-        }
-
         if (action == KeyEvent.ACTION_UP) {
+            st.down = false;
             if (st.longTask != null) {
                 h.removeCallbacks(st.longTask);
                 st.longTask = null;
@@ -217,11 +243,34 @@ final class KeyRouter {
     }
 
     /**
-     * 是否跳过双击等待，按下即执行单击。
+     * 跳过双击等待，按下即执行单击。
      * 中间键（静音/播放）必须零延迟，配了双击也不等；其余键由编辑页的「单击立即触发」决定。
      */
     private boolean noDoubleWait(KeyConfig cfg, KeyConfig.Rule rule, int code) {
         return rule.fast || isMidKey(code, cfg);
+    }
+
+    /**
+     * 长按已经由别的路径触发（LP 键值 / repeat 兜底）时，标记出来并清掉待发任务，
+     * 免得抬手再补一个单击。
+     */
+    private void markLong(int code) {
+        Integer key = Integer.valueOf(code);
+        State st = states.get(key);
+        if (st == null) {
+            st = new State();
+            states.put(key, st);
+        }
+        if (st.longTask != null) {
+            h.removeCallbacks(st.longTask);
+            st.longTask = null;
+        }
+        if (st.singleTask != null) {
+            h.removeCallbacks(st.singleTask);
+            st.singleTask = null;
+        }
+        st.singlePending = false;
+        st.longFired = true;
     }
 
     private void fire(KeyConfig.Rule rule, int gesture, int code) {
