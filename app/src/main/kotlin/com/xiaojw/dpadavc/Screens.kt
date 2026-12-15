@@ -130,7 +130,7 @@ private fun MainActivity.BuiltinCard(
         AppDivider()
         SwitchRow(
             "中间键改为播放/暂停",
-            "方向盘中间键出厂是静音，打开后改为播放/暂停；关闭即恢复静音",
+            "方向盘中间键（293，静音键 113/164 同样算）默认改成播放/暂停；关掉就保持原车功能。该键配了动作时以你的配置为准",
             midPlay
         ) { cfg.midPlay = it; save() }
         AppDivider()
@@ -148,16 +148,16 @@ private fun MainActivity.BuiltinCard(
         AppDivider()
         NavRow(
             "中间键：" + Keys.nameOf(midKey) + "（键值 " + midKey + "）",
-            "换了车或这个键不对时，点这里按一下重新学习"
+            "出厂是 293（任务切换码）；113/164 静音键也算中间键。换了车或这个键不对时，点这里按一下重新学习"
         ) { push(LearnScreen(true)) }
         DpButton(
-            "重置中间键：恢复出厂静音键（113）",
+            "重置中间键：恢复到出厂 293",
             false,
             Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
         ) {
-            cfg.midKey = 113
+            cfg.midKey = 293
             save()
-            DpadAvcService.toast("中间键已重置为出厂静音键")
+            DpadAvcService.toast("中间键已重置为 293")
         }
     }
 }
@@ -213,6 +213,10 @@ private fun MainActivity.RuleRow(r: KeyConfig.Rule) {
         Text("›", modifier = Modifier.padding(start = 8.dp), fontSize = 20.sp, color = pal.muted2.c())
     }
 }
+
+/** 与 KeyRouter.isMidKey 保持一致：当前键算不算中间键（含 113/164/293 互为别名） */
+private fun MainActivity.isMidKeyCode(code: Int): Boolean =
+    code == cfg.midKey || (Keys.isMidCode(cfg.midKey) && Keys.isMidCode(code))
 
 private fun MainActivity.shortLabel(action: String): String {
     if (!KeyConfig.filled(action)) return "—"
@@ -367,7 +371,10 @@ private fun MainActivity.FooterText() {
     )
     sb.append("\n空调模式：给任意按键配上「空调模式切换」指令，执行后进入——期间任何界面方向键调温度/风量、中间键 = 空调开关，10 秒无操作自动退出，再执行一次指令立即退出。")
     sb.append(if (cfg.speakOn) "\n执行后语音播报：开。" else "\n执行后语音播报：关。")
-    sb.append(if (cfg.midPlay) "\n中间键：播放/暂停。" else "\n中间键：保持系统静音。")
+    sb.append(
+        "\n中间键（键值 " + cfg.midKey + "）：" + (if (cfg.midPlay) "播放/暂停" else "保持原车功能") +
+            "；单击不判断双击，按下即触发。"
+    )
     Text(
         sb.toString(),
         modifier = Modifier.padding(start = 6.dp, top = 4.dp),
@@ -633,6 +640,32 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
         GestureRow(s, "双击", s.draft.dbl, 2)
         AppDivider()
         GestureRow(s, "长按", s.draft.lng, 3)
+        AppDivider()
+        // 中间键固定零延迟（KeyRouter 里写死），不给开关，免得「看着关着其实生效」
+        if (isMidKeyCode(s.code)) {
+            RowItem {
+                Column {
+                    Text("单击立即触发", fontSize = 15.sp, color = pal.text.c())
+                    Text(
+                        "当前是中间键：固定按下即执行（静音零延迟），不判断双击，双击动作不会触发",
+                        modifier = Modifier.padding(top = 2.dp),
+                        fontSize = 12.sp, lineHeight = 17.sp, color = pal.sub.c()
+                    )
+                }
+            }
+        } else {
+            // draft.fast 是普通 Java 字段，改动靠 tick 驱动本页重组
+            val fastTick = remember { mutableIntStateOf(0) }
+            fastTick.intValue
+            SwitchRow(
+                "单击立即触发",
+                "打开后按下就执行单击动作，不再等双击间隔；适合静音、播放/暂停这类要跟手的键",
+                s.draft.fast
+            ) {
+                s.draft.fast = it
+                fastTick.intValue++
+            }
+        }
     }
     HintText(
         "未设置的手势保持原功能：方向键在 360 影像界面里仍按默认逻辑切视角，其余键用 root 重放原键值。" +

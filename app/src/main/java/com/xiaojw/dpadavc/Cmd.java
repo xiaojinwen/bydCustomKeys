@@ -537,8 +537,8 @@ public final class Cmd {
             return true;
         }
         if ("空调面板".equals(s) || "空调悬浮".equals(s)) {
-            if (!CmdRun.startFirst(ctx, "com.byd.ac", "com.byd.hvac",
-                    "com.byd.vehiclecontrol", "com.byd.accontrol")) {
+            if (!CmdRun.startFirst(ctx, "com.byd.airconditioning", "com.byd.ac", "com.byd.hvac",
+                    "com.byd.vehiclecontrol", "com.byd.accontrol", "com.byd.climate")) {
                 DpadAvcService.toast("未找到空调界面");
             }
             return true;
@@ -570,15 +570,19 @@ public final class Cmd {
             return true;
         }
         if ("静音".equals(s)) {
-            CmdRun.key(113);
+            CmdRun.muteToggle();
+            return true;
+        }
+        if ("解除静音".equals(s) || "取消静音".equals(s) || "恢复声音".equals(s)) {
+            CmdRun.unmuteMedia();
             return true;
         }
         if ("音量加".equals(s) || "音量+".equals(s)) {
-            CmdRun.key(115);
+            CmdRun.volumeStep(1);
             return true;
         }
         if ("音量减".equals(s) || "音量-".equals(s)) {
-            CmdRun.key(114);
+            CmdRun.volumeStep(-1);
             return true;
         }
 

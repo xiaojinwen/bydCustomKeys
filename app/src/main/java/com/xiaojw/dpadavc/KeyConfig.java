@@ -24,7 +24,7 @@ public final class KeyConfig {
     public static final String COND_PKG = "pkg";
 
     /** 配置格式版本。导入时用它挡住「来自更新版本模块」的文件 */
-    public static final int API = 3;
+    public static final int API = 4;
     /** 导出文件的格式标识，防止把别的 App 的 json 当配置导入 */
     public static final String FORMAT = "dpadavc-keys";
 
@@ -42,8 +42,11 @@ public final class KeyConfig {
     public boolean speakOn = false;
     /** 内置功能：方向盘中间键（原静音）改为播放/暂停（可关闭） */
     public boolean midPlay = true;
-    /** 中间键键值：默认车机静音键 113，可用「学习中间键」换成这台车的实际键值 */
-    public int midKey = 113;
+    /**
+     * 中间键键值：出厂 293（APP_SWITCH，多数车型方向盘中间键），
+     * 老车机为静音键 113/164，三者互为别名，可用「学习中间键」换成这台车的实际键值
+     */
+    public int midKey = 293;
 
     public final LinkedHashMap<Integer, Rule> rules = new LinkedHashMap<Integer, Rule>();
 
@@ -56,6 +59,11 @@ public final class KeyConfig {
         public String cond = COND_ANY;
         /** cond == COND_PKG 时的生效应用包名列表；空列表视为不限应用 */
         public final java.util.ArrayList<String> pkgs = new java.util.ArrayList<String>();
+        /**
+         * 单击立即触发：不等双击间隔。中间键默认就是这种模式（要的就是静音零延迟），
+         * 其余键可在编辑页单独打开。
+         */
+        public boolean fast = false;
 
         public Rule(int code) {
             this.code = code;
@@ -68,6 +76,7 @@ public final class KeyConfig {
             r.dbl = dbl;
             r.lng = lng;
             r.cond = cond;
+            r.fast = fast;
             r.pkgs.addAll(pkgs);
             return r;
         }
@@ -199,6 +208,9 @@ public final class KeyConfig {
                 o.put("dbl", r.dbl == null ? "" : r.dbl);
                 o.put("lng", r.lng == null ? "" : r.lng);
                 o.put("cond", r.cond == null ? COND_ANY : r.cond);
+                if (r.fast) {
+                    o.put("fast", true);
+                }
                 if (r.pkgs != null && !r.pkgs.isEmpty()) {
                     o.put("pkgs", new org.json.JSONArray(r.pkgs));
                 }
@@ -247,7 +259,7 @@ public final class KeyConfig {
         cfg.acKnob = root.optBoolean("acKnob", true);
         cfg.speakOn = root.optBoolean("speakOn", false);
         cfg.midPlay = root.optBoolean("midPlay", true);
-        cfg.midKey = clamp(root.optInt("midKey", 113), 1, 400);
+        cfg.midKey = clamp(root.optInt("midKey", 293), 1, 400);
         int bad = 0;
         JSONArray arr = root.optJSONArray("keys");
         if (arr != null) {
@@ -274,6 +286,7 @@ public final class KeyConfig {
                 r.lng = act(o.optString("lng", ""));
                 String cond = o.optString("cond", COND_ANY);
                 r.cond = COND_AVC.equals(cond) ? COND_AVC : (COND_PKG.equals(cond) ? COND_PKG : COND_ANY);
+                r.fast = o.optBoolean("fast", false);
                 r.pkgs.clear();
                 org.json.JSONArray pa = o.optJSONArray("pkgs");
                 if (pa != null) {

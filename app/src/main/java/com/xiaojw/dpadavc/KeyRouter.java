@@ -11,6 +11,7 @@ import java.util.HashMap;
  * 按键手势识别：单击 / 双击 / 长按。
  *  - 只配置了单击 -> 抬起立即执行，零延迟
  *  - 配了双击 -> 抬起后等 doubleMs 再决定单击，期间第二次按下立即执行双击
+ *    例外：中间键（和勾了「单击立即触发」的按键）不等双击窗口，按下即执行
  *  - 配了长按 -> 按住 longMs 立即执行长按，抬手不再触发单击
  *  - 未在配置里的键 -> 走 v2.3 的 360 视角原生逻辑（上/下循环，左/右直切）
  */
@@ -36,9 +37,9 @@ final class KeyRouter {
         Runnable singleTask;
     }
 
-    /** 中间键：用户可学习的 midKey，另外兼容标准静音码 164 */
+    /** 中间键：用户可学习的 midKey；没学习过时 113/164（静音）/293（任务切换）互为别名 */
     private static boolean isMidKey(int code, KeyConfig cfg) {
-        return code == cfg.midKey || (cfg.midKey == 113 && code == 164);
+        return code == cfg.midKey || (Keys.isMidCode(cfg.midKey) && Keys.isMidCode(code));
     }
 
     KeyRouter(DpadAvcService svc) {
@@ -86,9 +87,10 @@ final class KeyRouter {
             return midPlay(e);
         }
 
-        // 内置功能：空调界面里方向键调温度/风量；同样以用户配置优先
+        // 内置功能：空调界面里方向键调温度/风量；同样以用户配置优先。
+        // 360 影像在屏时让位给视角切换（两者同时出现时以 360 为准，别把视角弄坏）
         if (cfg.acKnob && (rule == null || !rule.claimed())
-                && isLegacyKey(code) && svc.isAcVisibleNow()) {
+                && isLegacyKey(code) && !svc.isAvcVisibleNow() && svc.isAcVisibleNow()) {
             return acKnob(cfg, code, e);
         }
 
@@ -190,7 +192,7 @@ final class KeyRouter {
                 st.doubleFired = false;
                 return;
             }
-            if (KeyConfig.filled(rule.dbl)) {
+            if (KeyConfig.filled(rule.dbl) && !noDoubleWait(cfg, rule, code)) {
                 // 需要等一个双击窗口
                 st.singlePending = true;
                 final State stRef = st;
@@ -212,6 +214,14 @@ final class KeyRouter {
                 fire(rule, 1, code);
             }
         }
+    }
+
+    /**
+     * 是否跳过双击等待，按下即执行单击。
+     * 中间键（静音/播放）必须零延迟，配了双击也不等；其余键由编辑页的「单击立即触发」决定。
+     */
+    private boolean noDoubleWait(KeyConfig cfg, KeyConfig.Rule rule, int code) {
+        return rule.fast || isMidKey(code, cfg);
     }
 
     private void fire(KeyConfig.Rule rule, int gesture, int code) {
@@ -250,6 +260,7 @@ final class KeyRouter {
     /**
      * 空调界面生效：上=温度+1℃，下=温度-1℃，右=风量+1档，左=风量-1档。
      * 方向键事件整个吞掉（含抬起），避免顺带触发原功能的切歌/切视角。
+     * 键值按标准媒体键走：87 = MEDIA_NEXT（右）、88 = MEDIA_PREVIOUS（左）。
      */
     private boolean acKnob(KeyConfig cfg, int code, KeyEvent e) {
         if (e.getAction() != KeyEvent.ACTION_DOWN || e.getRepeatCount() > 0) {
@@ -272,11 +283,11 @@ final class KeyRouter {
                 v = BydCar.acTempStep(-1);
                 what = "温度-1℃";
                 break;
-            case 88:
+            case 87:
                 v = BydCar.acWindStep(1);
                 what = "风量+1档";
                 break;
-            case 87:
+            case 88:
                 v = BydCar.acWindStep(-1);
                 what = "风量-1档";
                 break;

@@ -214,6 +214,93 @@ final class CmdRun {
         }
     }
 
+    /** 媒体流是否静音；读不到按「没静音」处理 */
+    static boolean mediaMuted() {
+        try {
+            AudioManager am = (AudioManager) App.ctx().getSystemService(Context.AUDIO_SERVICE);
+            return am != null && am.isStreamMute(AudioManager.STREAM_MUSIC);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 当前媒体音量百分比；失败返回 -1 */
+    static int mediaVolumePercent() {
+        try {
+            AudioManager am = (AudioManager) App.ctx().getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            return max <= 0 ? -1 : Math.round(cur * 100f / max);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /**
+     * 静音 / 取消静音。
+     * 以前是 su + input keyevent 113：既要起一个 root shell（车机上 300ms~1s），
+     * 又是整车静音键，连带把小迪语音一起掐掉。现在直接改媒体流：
+     * 零延迟，而且只影响音乐，语音助手照常说话。
+     */
+    static void muteToggle() {
+        try {
+            AudioManager am = (AudioManager) App.ctx().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                DpadAvcService.toast("取不到音频服务");
+                return;
+            }
+            boolean muted = am.isStreamMute(AudioManager.STREAM_MUSIC);
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    muted ? AudioManager.ADJUST_UNMUTE : AudioManager.ADJUST_MUTE, 0);
+            DpadAvcService.logStatic("静音 -> " + (muted ? "恢复声音" : "媒体静音")
+                    + "（音量 " + mediaVolumePercent() + "%）");
+            DpadAvcService.toast(muted ? "已恢复声音" : "已静音");
+        } catch (Throwable t) {
+            // 极少数车机不让普通应用改流音量，退回原车静音键
+            DpadAvcService.logStatic("muteToggle 走系统接口失败，退回静音键: " + t);
+            key(113);
+        }
+    }
+
+    /** 解除静音：媒体流和系统流一起放开，用于「静音后忘了再按一次」的救场 */
+    static void unmuteMedia() {
+        AudioManager am = null;
+        try {
+            am = (AudioManager) App.ctx().getSystemService(Context.AUDIO_SERVICE);
+        } catch (Throwable ignored) {
+        }
+        if (am == null) {
+            DpadAvcService.toast("取不到音频服务");
+            return;
+        }
+        try {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+        } catch (Throwable ignored) {
+        }
+        try {
+            am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0);
+        } catch (Throwable ignored) {
+        }
+        DpadAvcService.logStatic("解除静音，音量 " + mediaVolumePercent() + "%");
+        DpadAvcService.toast("已解除静音");
+    }
+
+    /** 音量 ±1 档：直接调流音量，同样免掉 root shell 的延迟 */
+    static void volumeStep(int dir) {
+        try {
+            AudioManager am = (AudioManager) App.ctx().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return;
+            }
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    AudioManager.FLAG_SHOW_UI);
+            DpadAvcService.logStatic("音量 " + (dir > 0 ? "+" : "-") + " -> " + mediaVolumePercent() + "%");
+        } catch (Throwable t) {
+            key(dir > 0 ? 115 : 114);
+        }
+    }
+
     // ---------------- 系统 ----------------
 
     static void brightness(int percent) {
@@ -311,6 +398,7 @@ final class CmdRun {
                     @Override
                     public void onInit(int status) {
                         ttsReady = status == TextToSpeech.SUCCESS;
+                        DpadAvcService.logStatic("TTS init status=" + status + " ready=" + ttsReady);
                         if (ttsReady) {
                             try {
                                 tts.setLanguage(Locale.CHINA);
@@ -322,12 +410,40 @@ final class CmdRun {
             }
             if (ttsReady) {
                 tts.speak(text, TextToSpeech.QUEUE_ADD, null, "dpadavc");
+                // 用完就排队释放：车机默认 TTS 引擎就是小迪那套，长期占着不撒手容易把它顶哑
+                TTS_HANDLER.removeCallbacks(TTS_IDLE);
+                TTS_HANDLER.postDelayed(TTS_IDLE, TTS_IDLE_MS);
             } else {
                 DpadAvcService.toast(text);
             }
         } catch (Throwable t) {
             DpadAvcService.toast(text);
         }
+    }
+
+    private static final long TTS_IDLE_MS = 20000L;
+    private static final android.os.Handler TTS_HANDLER =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final Runnable TTS_IDLE = new Runnable() {
+        @Override
+        public void run() {
+            releaseTts();
+        }
+    };
+
+    /** 释放 TTS 引擎句柄，不再长期绑定车机语音引擎 */
+    static void releaseTts() {
+        if (tts == null) {
+            return;
+        }
+        try {
+            tts.stop();
+            tts.shutdown();
+        } catch (Throwable ignored) {
+        }
+        tts = null;
+        ttsReady = false;
+        DpadAvcService.logStatic("TTS 空闲释放");
     }
 
     static void openUri(String uri) {

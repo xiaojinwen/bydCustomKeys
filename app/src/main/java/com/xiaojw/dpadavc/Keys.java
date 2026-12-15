@@ -21,6 +21,22 @@ public final class Keys {
         return -1;
     }
 
+    /**
+     * 「方向盘中间键」的候选键值：113 = AUTO_VOLUME_MUTE、164 = 系统静音键、
+     * 293 = APP_SWITCH（唐/宋等车型的方向盘中间键就是任务切换码）。
+     * 只要用户没把中间键学习成别的键，这几个码一律视为中间键。
+     */
+    private static final int[] MID_CODES = {113, 164, 293};
+
+    public static boolean isMidCode(int code) {
+        for (int c : MID_CODES) {
+            if (c == code) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static final int[] PRESET = {
             87, 88, 291, 292, 293,
             288, 289, 290,
@@ -40,8 +56,9 @@ public final class Keys {
 
     public static String nameOf(int code) {
         switch (code) {
-            case 87:  return "上一曲（左方向）";
-            case 88:  return "下一曲（右方向）";
+            // 左右方向键沿用标准媒体键码：87 = MEDIA_NEXT（右）、88 = MEDIA_PREVIOUS（左）
+            case 87:  return "下一曲（右方向）";
+            case 88:  return "上一曲（左方向）";
             case 291: return "上方向键";
             case 292: return "下方向键";
             case 293: return "任务切换键";

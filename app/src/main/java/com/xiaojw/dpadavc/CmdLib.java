@@ -153,7 +153,8 @@ public final class CmdLib {
         no(M, "播放", "播放", true);
         no(M, "暂停", "暂停", true);
         num(M, "音量:", "系统音量百分比", true, 0, 100, 5, 40, "%");
-        no(M, "静音", "静音", true);
+        no(M, "静音", "媒体静音/恢复（只静音乐，不影响小迪语音）", true);
+        no(M, "解除静音", "静音后忘了恢复时用：强制放开媒体音量", true);
 
         final String S = "系统";
         no(S, "截图", "保存到 /sdcard/Pictures", true);

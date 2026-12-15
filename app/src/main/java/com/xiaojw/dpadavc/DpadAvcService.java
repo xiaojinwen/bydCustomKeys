@@ -29,9 +29,15 @@ public class DpadAvcService extends AccessibilityService {
     private static final String ACTION = "android.intent.action.AUTO_VIDEO_BUTTON";
     private static final String EXTRA_KEY = "android.intent.extra.KEY_EVENT";
     private static final String AVC_PKG = "com.byd.avc";
-    /** 空调界面识别：各家车机空调 app 包名不一，命中其一即视为空调界面（参考迪粉桌面同类实现） */
+    /**
+     * 空调界面识别：各家车机空调 app 包名不一，命中其一即视为空调界面。
+     * 本车（DiLink 3.0 / Android 10）是 priv-app/AirConditioning 的 com.byd.airconditioning，
+     * 其余是常见变体与旧车型；都命不中时再看窗口标题兜底。
+     */
     private static final String[] AC_PKGS = {
-            "com.byd.ac", "com.byd.hvac", "com.byd.vehiclecontrol", "com.byd.accontrol"
+            "com.byd.airconditioning", "com.byd.ac", "com.byd.hvac",
+            "com.byd.vehiclecontrol", "com.byd.accontrol", "com.byd.climate",
+            "com.byd.aircondition", "com.byd.acpanel"
     };
     private static final String CH_KEEPALIVE = "dpadavc_keepalive";
 
@@ -99,6 +105,9 @@ public class DpadAvcService extends AccessibilityService {
             handler.postDelayed(beatRun, 10000L);
         }
         log("service connected v2.5 (custom keys + 360 + cmd)");
+        // 语音排查：顺手记一条当前音频状态，事后看日志就能判断「小迪不响」是不是静音/音量造成的
+        log("audio state: musicMute=" + CmdRun.mediaMuted()
+                + " vol=" + CmdRun.mediaVolumePercent() + "%");
     }
 
     private void beat(String state) {
@@ -183,6 +192,20 @@ public class DpadAvcService extends AccessibilityService {
         return false;
     }
 
+    /** 空调浮层兜底：窗口标题里出现「空调」/「AirCondition」即算空调界面 */
+    private static boolean isAcTitle(AccessibilityWindowInfo w) {
+        try {
+            CharSequence title = w.getTitle();
+            if (title == null) {
+                return false;
+            }
+            String s = title.toString().toLowerCase(Locale.US);
+            return s.contains("空调") || s.contains("aircondition") || s.contains("air condition");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         if (event == null) {
@@ -243,13 +266,19 @@ public class DpadAvcService extends AccessibilityService {
                     root = w.getRoot();
                 } catch (Throwable ignored) {
                 }
-                if (root == null) {
-                    continue;
+                if (root != null) {
+                    roots++;
+                    CharSequence pkg = root.getPackageName();
+                    boolean hit = pkg != null && (ac ? isAcPkg(pkg) : AVC_PKG.contentEquals(pkg));
+                    if (hit) {
+                        return 1;
+                    }
+                    if (ac && pkg != null && AVC_PKG.contentEquals(pkg)) {
+                        continue; // 360 影像窗口不参与空调标题兜底，免得把视角切换挤掉
+                    }
                 }
-                roots++;
-                CharSequence pkg = root.getPackageName();
-                boolean hit = pkg != null && (ac ? isAcPkg(pkg) : AVC_PKG.contentEquals(pkg));
-                if (hit) {
+                // 空调浮层有时挂在别的进程（launcher/SystemUI）下，包名对不上 → 用窗口标题兜底
+                if (ac && isAcTitle(w)) {
                     return 1;
                 }
             }
