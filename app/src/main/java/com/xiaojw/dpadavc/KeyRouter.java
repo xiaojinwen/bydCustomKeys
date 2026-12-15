@@ -247,11 +247,12 @@ final class KeyRouter {
     }
 
     /**
-     * 跳过双击等待，按下即执行单击。
-     * 中间键（静音/播放）必须零延迟，配了双击也不等；其余键由编辑页的「单击立即触发」决定。
+     * 是否跳过双击等待，按下即执行单击。
+     * 完全由配置决定：中间键是「默认打开」（新建/老配置缺省时按中间键给 true），
+     * 但用户可以在编辑页关掉，重新等双击间隔。
      */
     private boolean noDoubleWait(KeyConfig cfg, KeyConfig.Rule rule, int code) {
-        return rule.fast || isMidKey(code, cfg);
+        return rule.fast;
     }
 
     /**

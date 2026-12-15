@@ -285,8 +285,8 @@ private fun MainActivity.summary(r: KeyConfig.Rule): String {
     val sb = StringBuilder()
     sb.append(if (r.enabled) "单击 " else "（已停用）单击 ")
     sb.append(shortLabel(r.single))
-    // 中间键不判断双击，写“双击 指令:静音”会让人以为真能双击
-    if (isMidKeyCode(r.code)) sb.append("\n双击 不判断（按下即执行）")
+    // 中间键默认不判断双击，写“双击 指令:静音”会让人以为真能双击
+    if (r.fast) sb.append("\n双击 不判断（按下即执行）")
     else sb.append("\n双击 ").append(shortLabel(r.dbl))
     sb.append("　长按 ").append(shortLabel(r.lng))
     if (KeyConfig.COND_AVC == r.cond) sb.append("\n仅 360 影像界面生效")
@@ -704,30 +704,18 @@ fun MainActivity.KeyEditScreenUi(s: KeyEditScreen) {
         AppDivider()
         GestureRow(s, "长按", s.draft.lng, 3)
         AppDivider()
-        // 中间键固定零延迟（KeyRouter 里写死），不给开关，免得「看着关着其实生效」
-        if (isMidKeyCode(s.code)) {
-            RowItem {
-                Column {
-                    Text("单击立即触发", fontSize = 15.sp, color = pal.text.c())
-                    Text(
-                        "当前是中间键：固定按下即执行（静音零延迟），不判断双击，双击动作不会触发",
-                        modifier = Modifier.padding(top = 2.dp),
-                        fontSize = 12.sp, lineHeight = 17.sp, color = pal.sub.c()
-                    )
-                }
-            }
-        } else {
-            // draft.fast 是普通 Java 字段，改动靠 tick 驱动本页重组
-            val fastTick = remember { mutableIntStateOf(0) }
-            fastTick.intValue
-            SwitchRow(
-                "单击立即触发",
-                "打开后按下就执行单击动作，不再等双击间隔；适合静音、播放/暂停这类要跟手的键",
-                s.draft.fast
-            ) {
-                s.draft.fast = it
-                fastTick.intValue++
-            }
+        // 所有键都给开关：中间键只是「默认打开」，不是写死——之前中间键没开关，开了就关不掉
+        val fastTick = remember { mutableIntStateOf(0) }
+        fastTick.intValue
+        SwitchRow(
+            "单击立即触发",
+            if (isMidKeyCode(s.code))
+                "中间键默认打开（静音零延迟）；关掉后会重新等双击间隔，双击动作才会生效"
+            else "打开后按下就执行单击动作，不再等双击间隔；适合静音、播放/暂停这类要跟手的键",
+            s.draft.fast
+        ) {
+            s.draft.fast = it
+            fastTick.intValue++
         }
     }
     HintText(

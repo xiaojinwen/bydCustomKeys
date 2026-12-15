@@ -104,6 +104,8 @@ public final class KeyConfig {
         if (r == null) {
             r = new Rule(code);
             r.name = Keys.nameOf(code);
+            // 中间键默认「单击立即触发」（静音零延迟），其它键默认等双击
+            r.fast = Keys.isMidCode(code);
             rules.put(k, r);
         }
         return r;
@@ -211,9 +213,8 @@ public final class KeyConfig {
                 o.put("dbl", r.dbl == null ? "" : r.dbl);
                 o.put("lng", r.lng == null ? "" : r.lng);
                 o.put("cond", r.cond == null ? COND_ANY : r.cond);
-                if (r.fast) {
-                    o.put("fast", true);
-                }
+                // 始终写 fast：中间键默认 true，用户关掉后必须能持久化成 false
+                o.put("fast", r.fast);
                 if (!r.enabled) {
                     o.put("off", true);
                 }
@@ -292,7 +293,8 @@ public final class KeyConfig {
                 r.lng = act(o.optString("lng", ""));
                 String cond = o.optString("cond", COND_ANY);
                 r.cond = COND_AVC.equals(cond) ? COND_AVC : (COND_PKG.equals(cond) ? COND_PKG : COND_ANY);
-                r.fast = o.optBoolean("fast", false);
+                // 老配置没有 fast 字段：中间键按默认打开（保住静音零延迟），其它键默认关
+                r.fast = o.has("fast") ? o.optBoolean("fast", false) : Keys.isMidCode(code);
                 r.enabled = !o.optBoolean("off", false);
                 r.pkgs.clear();
                 org.json.JSONArray pa = o.optJSONArray("pkgs");
