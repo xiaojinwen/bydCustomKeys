@@ -144,6 +144,12 @@ public final class BydCar {
         return rc.intValue() == constInt(AC, 0, "AC_COMMAND_SUCCESS");
     }
 
+    /** 车身/设置类 set 接口：返回 0 表示成功（其余是 BYD 的错误码） */
+    private static boolean callOk(String cls, Object[] argv, String... names) {
+        Integer rc = invoke(cls, argv, names);
+        return rc != null && rc.intValue() == 0;
+    }
+
     /** @return 方法返回值（int 化）；找不到方法或抛异常返回 null */
     private static Integer invoke(String cls, Object[] argv, String... names) {
         Object dev = device(cls);
@@ -253,6 +259,34 @@ public final class BydCar {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * 单窗控制（BYDAutoBodyworkDevice.setBodyWindowCtrlState）。
+     * area：1 主驾 / 2 副驾 / 3 左后 / 4 右后（左前=驾驶侧）
+     * state：1 全开 / 2 关闭 / 3 停止 / 4 半开 / 5 透气（对应 SDK 的 WINDOW_* 常量）
+     */
+    static boolean windowCtrl(int area, int state) {
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(area), Integer.valueOf(state)},
+                "setBodyWindowCtrlState");
+        DpadAvcService.logStatic("车窗 area=" + area + " state=" + state + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 四窗一起设同一个状态（setAllWindowState） */
+    static boolean windowAll(int state) {
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(state), Integer.valueOf(state),
+                Integer.valueOf(state), Integer.valueOf(state)}, "setAllWindowState");
+        DpadAvcService.logStatic("车窗 全部 state=" + state + " -> " + (ok ? "OK" : "失败"));
+        return ok ? ok : windowCtrl(1, state) && windowCtrl(2, state)
+                && windowCtrl(3, state) && windowCtrl(4, state);
+    }
+
+    /** 锁车 / 解锁（BYDAutoSettingDevice.setDoorLock：1 锁 / 0 解锁） */
+    static boolean doorLock(boolean lock) {
+        boolean ok = callOk(SETTING, new Object[]{Integer.valueOf(lock ? 1 : 0)}, "setDoorLock");
+        DpadAvcService.logStatic("门锁 " + (lock ? "上锁" : "解锁") + " -> " + (ok ? "OK" : "失败"));
+        return ok;
     }
 
     /** 风量 1~7 */

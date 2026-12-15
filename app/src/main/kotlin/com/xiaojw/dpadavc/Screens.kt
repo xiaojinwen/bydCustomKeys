@@ -1395,6 +1395,52 @@ fun MainActivity.CmdListScreenUi(s: CmdListScreen) {
     if (groups.isEmpty()) return
     if (s.groupIdx < 0 || s.groupIdx >= groups.size) s.groupIdx = 0
 
+    // 顶部搜索：指令一多，翻分类很累
+    var q by remember { mutableStateOf("") }
+    AppCard {
+        AppInput("搜索指令（名称或说明）", q, { q = it }, Modifier.padding(6.dp))
+    }
+    if (q.isNotBlank()) {
+        val hits = CmdLib.items().filter {
+            it.ok && "不可用" != it.group &&
+                (it.cmd.contains(q, true) || it.desc.contains(q, true))
+        }
+        AppCard {
+            SectionText("搜索结果 " + hits.size)
+            if (hits.isEmpty()) {
+                Text(
+                    "没找到。换个词，比如「车窗」「温度」「360」「静音」。",
+                    modifier = Modifier.padding(14.dp),
+                    fontSize = 13.sp, color = pal.sub.c()
+                )
+            } else {
+                hits.forEachIndexed { i, it ->
+                    if (i > 0) AppDivider()
+                    RowItem(onClick = { pickCmdItem(s, it) }) {
+                        Column(Modifier.weight(1f)) {
+                            Text(it.cmd, fontSize = 15.sp, color = pal.text.c())
+                            Text(it.group + " · " + it.desc, fontSize = 12.sp, color = pal.sub.c())
+                        }
+                        Text(
+                            when {
+                                s.readOnly() -> "查看"
+                                it.kind == CmdLib.K_NUM -> "数值"
+                                it.kind == CmdLib.K_ENUM -> "选值"
+                                it.kind == CmdLib.K_TEXT ->
+                                    if (CmdLib.isAppArg(it.prefix)) "选应用" else "填写"
+                                it.kind == CmdLib.K_SWITCH -> "开关"
+                                it.kind == CmdLib.K_TAP -> "选点"
+                                else -> "添加"
+                            },
+                            fontSize = 12.sp, color = pal.accent.c()
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     // 分类 tab 吸顶（不随内容滚动）；切分类不重建页面，滚动位置自然保留
     Row(
         Modifier

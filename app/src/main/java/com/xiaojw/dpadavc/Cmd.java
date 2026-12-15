@@ -236,6 +236,18 @@ public final class Cmd {
             CmdRun.shell(arg);
             return true;
         }
+        if (h.endsWith("车窗")) {
+            int st = winState(arg);
+            if (st > 0) {
+                int area = winArea(h);
+                if (area > 0) {
+                    BydCar.windowCtrl(area, st);
+                } else {
+                    BydCar.windowAll(st);
+                }
+                return true;
+            }
+        }
         if ("点击".equals(h)) {
             String[] xy = arg.toLowerCase().split("x");
             if (xy.length >= 2) {
@@ -363,7 +375,49 @@ public final class Cmd {
 
     // ---------------- 无参指令 ----------------
 
+    /** 车窗档位：1 全开 / 2 关闭 / 3 停止 / 4 半开 / 5 透气；返回 0 表示没认出来 */
+    private static int winState(String s) {
+        if (s.contains("透气")) return 5;
+        if (s.contains("半开")) return 4;
+        if (s.contains("全开")) return 1;
+        if (s.contains("停止") || s.endsWith("停")) return 3;
+        if (s.contains("全关") || s.endsWith("关")) return 2;
+        if (s.endsWith("开")) return 1;
+        return 0;
+    }
+
+    /** 车窗位置：1 主驾 / 2 副驾 / 3 左后 / 4 右后；0 表示"全部/未指定" */
+    private static int winArea(String s) {
+        if (s.contains("主驾") || s.contains("驾驶位")) return 1;
+        if (s.contains("副驾") || s.contains("副驾驶")) return 2;
+        if (s.contains("左后")) return 3;
+        if (s.contains("右后")) return 4;
+        return 0;
+    }
+
     private static boolean noArg(Context ctx, String s) {
+        // 车窗（离散档位）与锁车：先认这些，避免被后面的「xx开/xx关」误判
+        int st = winState(s);
+        if (st > 0 && s.contains("车窗")) {
+            int area = winArea(s);
+            if (area > 0) {
+                BydCar.windowCtrl(area, st);
+                return true;
+            }
+            if (s.contains("全部") || s.startsWith("车窗") || s.contains("所有车窗")) {
+                BydCar.windowAll(st);
+                return true;
+            }
+        }
+        if ("锁车".equals(s) || "上锁".equals(s) || "锁车门".equals(s)) {
+            BydCar.doorLock(true);
+            return true;
+        }
+        if ("解锁".equals(s) || "开锁".equals(s) || "解锁车门".equals(s)) {
+            BydCar.doorLock(false);
+            return true;
+        }
+
         // 360 / 摄像头
         if (is360(s, "360前视角", "前视角", "前视", "360前", "前摄像头")) {
             CmdRun.avc(3001);
