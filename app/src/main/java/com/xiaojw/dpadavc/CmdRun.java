@@ -22,6 +22,10 @@ final class CmdRun {
 
     private static TextToSpeech tts;
     private static boolean ttsReady;
+    /** init 失败过就不再重试，直接提示 */
+    private static boolean ttsBroken;
+    /** init 是异步的，还没就绪时要说的话先存在这 */
+    private static String pendingText;
 
     private CmdRun() {
     }
@@ -388,37 +392,74 @@ final class CmdRun {
         }
     }
 
+    /**
+     * 语音播报。优先走小迪私有通道（车机上唯一真能出声的路），不行再退系统 TTS。
+     * 详见 {@link BydTts} 里的注释：标准 TTS 引擎对小迪是不放行的。
+     */
     static void speak(final String text) {
         if (!KeyConfig.filled(text)) {
             return;
         }
+        if (BydTts.speak(App.ctx(), text)) {
+            armTtsIdle();
+            return;
+        }
+        speakSystem(text);
+    }
+
+    /** 系统 TTS：init 是异步的，先把要说的话存着，就绪后再念，不再直接丢掉 */
+    private static void speakSystem(final String text) {
         try {
+            if (tts == null && ttsBroken) {
+                DpadAvcService.toast(text);
+                return;
+            }
             if (tts == null) {
+                pendingText = text;
                 tts = new TextToSpeech(App.ctx(), new TextToSpeech.OnInitListener() {
                     @Override
                     public void onInit(int status) {
                         ttsReady = status == TextToSpeech.SUCCESS;
                         DpadAvcService.logStatic("TTS init status=" + status + " ready=" + ttsReady);
-                        if (ttsReady) {
+                        String p = pendingText;
+                        pendingText = null;
+                        if (!ttsReady) {
+                            ttsBroken = true;
+                            DpadAvcService.logStatic("TTS 引擎不可用，播报降级为提示");
+                            if (p != null) {
+                                DpadAvcService.toast(p);
+                            }
+                            return;
+                        }
+                        try {
+                            tts.setLanguage(Locale.CHINA);
+                        } catch (Throwable ignored) {
+                        }
+                        if (p != null) {
                             try {
-                                tts.setLanguage(Locale.CHINA);
+                                tts.speak(p, TextToSpeech.QUEUE_ADD, null, "dpadavc");
+                                armTtsIdle();
                             } catch (Throwable ignored) {
                             }
                         }
                     }
                 });
+                return;
             }
             if (ttsReady) {
                 tts.speak(text, TextToSpeech.QUEUE_ADD, null, "dpadavc");
-                // 用完就排队释放：车机默认 TTS 引擎就是小迪那套，长期占着不撒手容易把它顶哑
-                TTS_HANDLER.removeCallbacks(TTS_IDLE);
-                TTS_HANDLER.postDelayed(TTS_IDLE, TTS_IDLE_MS);
+                armTtsIdle();
             } else {
-                DpadAvcService.toast(text);
+                pendingText = text;
             }
         } catch (Throwable t) {
             DpadAvcService.toast(text);
         }
+    }
+
+    private static void armTtsIdle() {
+        TTS_HANDLER.removeCallbacks(TTS_IDLE);
+        TTS_HANDLER.postDelayed(TTS_IDLE, TTS_IDLE_MS);
     }
 
     private static final long TTS_IDLE_MS = 20000L;
@@ -443,6 +484,7 @@ final class CmdRun {
         }
         tts = null;
         ttsReady = false;
+        ttsBroken = false;
         DpadAvcService.logStatic("TTS 空闲释放");
     }
 

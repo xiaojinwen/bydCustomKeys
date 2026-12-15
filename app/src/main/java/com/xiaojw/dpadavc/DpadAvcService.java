@@ -108,6 +108,8 @@ public class DpadAvcService extends AccessibilityService {
         // 语音排查：顺手记一条当前音频状态，事后看日志就能判断「小迪不响」是不是静音/音量造成的
         log("audio state: musicMute=" + CmdRun.mediaMuted()
                 + " vol=" + CmdRun.mediaVolumePercent() + "%");
+        // 提前把小迪 TTS 私有通道连上，第一次播报不用等 bind
+        BydTts.ensureBound(this);
     }
 
     private void beat(String state) {

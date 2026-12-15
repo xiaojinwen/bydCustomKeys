@@ -172,9 +172,20 @@ private fun MainActivity.BuiltinCard(
         AppDivider()
         SwitchRow(
             "执行后语音播报",
-            "调节或切换后用车机语音（小迪 TTS）播报结果：温度、风量、内外循环、空调开关、驾驶模式等",
+            "调节或切换后用小迪语音播报结果：温度、风量、内外循环、空调开关等。" +
+                "车机上系统 TTS 对小迪是不放行的，这里改走语音引擎的私有通道",
             speakOn
         ) { cfg.speakOn = it; save() }
+        if (speakOn) {
+            DpButton(
+                "测试播报",
+                false,
+                Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp)
+            ) {
+                CmdRun.speak("语音播报测试")
+                DpadAvcService.toast("已发送测试｜通道 " + BydTts.state())
+            }
+        }
         AppDivider()
         NavRow(
             "中间键：" + Keys.nameOf(midKey) + "（键值 " + midKey + "）",
