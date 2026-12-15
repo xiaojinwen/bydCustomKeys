@@ -1058,14 +1058,18 @@ fun MainActivity.CmdBuildScreenUi(s: CmdBuildScreen) {
                 fontSize = 13.sp, lineHeight = 18.sp, color = pal.sub.c()
             )
         } else {
-            // 行高表：拖动换位时按实际高度判断跨过几行
+            // 行高表 + 拖动状态：拖动时在目标位置画一条插入线，抬手才真正换位
             val heights = remember { mutableStateMapOf<Int, Int>() }
+            val dragFrom = remember { mutableIntStateOf(-1) }
+            val insertAt = remember { mutableIntStateOf(-1) }
             steps.forEachIndexed { i, text ->
                 if (i > 0) AppDivider()
-                StepRow(s, i, text, heights, steps.size)
+                if (dragFrom.intValue >= 0 && insertAt.intValue == i) InsertLine()
+                StepRow(s, i, text, heights, steps.size, dragFrom, insertAt)
             }
+            if (dragFrom.intValue >= 0 && insertAt.intValue >= steps.size) InsertLine()
             Text(
-                "按住左侧 ≡ 上下拖动可以调整执行顺序",
+                "按住左侧 ≡ 上下拖动：蓝线就是松手后的落点",
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
                 fontSize = 11.sp, color = pal.muted2.c()
             )
@@ -1153,7 +1157,9 @@ private fun MainActivity.StepRow(
     idx: Int,
     text: String,
     heights: MutableMap<Int, Int>,
-    total: Int
+    total: Int,
+    dragFrom: androidx.compose.runtime.MutableIntState,
+    insertAt: androidx.compose.runtime.MutableIntState
 ) {
     val pal = LocalPal.current
     var armed by remember { mutableStateOf(false) }
@@ -1163,15 +1169,25 @@ private fun MainActivity.StepRow(
             if (armed) armed = false
         }
     }
-    // 拖动换位：拖动中只做位移，抬手才真正换位置，避免中途列表身份变化导致手势丢失
+    // 拖动换位：拖动中只做位移 + 画插入线，抬手才真正换位置，避免中途列表身份变化导致手势丢失
     var dragY by remember { mutableStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
+    val cardColor = LocalPal.current.card.c()
 
     RowItem(
         Modifier
             .onGloballyPositioned { heights[idx] = it.size.height }
-            .graphicsLayer { translationY = dragY }
+            .graphicsLayer {
+                translationY = if (dragging) dragY else 0f
+                // 提起来：放大一点、投影、铺底，看起来"浮"在列表上
+                val lift = if (dragging) 1f else 0f
+                scaleX = 1f + 0.02f * lift
+                scaleY = 1f + 0.02f * lift
+                shadowElevation = 12.dp.toPx() * lift
+                alpha = 1f - 0.06f * lift
+            }
             .zIndex(if (dragging) 1f else 0f)
+            .background(if (dragging) cardColor else androidx.compose.ui.graphics.Color.Transparent)
     ) {
         Text(
             "≡",
@@ -1179,25 +1195,40 @@ private fun MainActivity.StepRow(
                 .defaultMinSize(minWidth = 30.dp)
                 .pointerInput(idx, text) {
                     detectDragGestures(
-                        onDragStart = { dragging = true },
-                        onDragCancel = { dragging = false; dragY = 0f },
-                        onDragEnd = {
+                        onDragStart = {
+                            dragging = true
+                            dragY = 0f
+                            dragFrom.intValue = idx
+                            insertAt.intValue = idx
+                        },
+                        onDragCancel = {
                             dragging = false
-                            val to = targetIndex(idx, dragY, heights, total)
-                            if (to != idx) {
+                            dragY = 0f
+                            dragFrom.intValue = -1
+                            insertAt.intValue = -1
+                        },
+                        onDragEnd = {
+                            val ins = insertAt.intValue
+                            dragging = false
+                            dragY = 0f
+                            dragFrom.intValue = -1
+                            insertAt.intValue = -1
+                            if (ins >= 0 && ins != idx && ins != idx + 1) {
                                 val list = s.steps().toMutableList()
                                 if (idx < list.size) {
                                     val item = list.removeAt(idx)
-                                    list.add(to.coerceIn(0, list.size), item)
+                                    val dest = (if (ins > idx) ins - 1 else ins)
+                                        .coerceIn(0, list.size)
+                                    list.add(dest, item)
                                     s.setSteps(list)
-                                    DpadAvcService.toast("已移到第 " + (to + 1) + " 位")
+                                    DpadAvcService.toast("已移到第 " + (dest + 1) + " 位")
                                 }
                             }
-                            dragY = 0f
                         },
                         onDrag = { change, amount ->
                             change.consume()
                             dragY += amount.y
+                            insertAt.intValue = insertIndex(idx, dragY, heights, total)
                         }
                     )
                 }
@@ -1246,29 +1277,40 @@ private fun MainActivity.StepRow(
 }
 
 /**
- * 拖动落点：从 from 往拖动方向逐行累加高度，越过半行算跨过一行。
- * 行高取实际测量值（双指令那种两段式行更高），没量到就按 96px 估。
+ * 松手后的插入位置（0..total，表示插到第 k 行之前）。
+ * 从 from 往拖动方向逐行累加实际行高，越过半行就算跨过一行；双指令那种高行也能对得上。
  */
-private fun targetIndex(from: Int, dragY: Float, heights: Map<Int, Int>, total: Int): Int {
+private fun insertIndex(from: Int, dragY: Float, heights: Map<Int, Int>, total: Int): Int {
     if (dragY == 0f) return from
-    var i = from
+    var pos = from
     var left = abs(dragY)
     if (dragY > 0) {
-        while (i + 1 < total) {
-            val h = (heights[i + 1] ?: 96).toFloat()
+        while (pos < total - 1) {
+            val h = (heights[pos + 1] ?: 96).toFloat()
             if (left < h * 0.5f) break
             left -= h
-            i++
+            pos++
         }
     } else {
-        while (i > 0) {
-            val h = (heights[i - 1] ?: 96).toFloat()
+        while (pos > 0) {
+            val h = (heights[pos - 1] ?: 96).toFloat()
             if (left < h * 0.5f) break
             left -= h
-            i--
+            pos--
         }
     }
-    return i
+    return if (pos > from) pos + 1 else pos
+}
+
+/** 拖动时的落点指示线 */
+@Composable
+private fun InsertLine() {
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .background(LocalPal.current.accent.c())
+    )
 }
 
 @Composable
