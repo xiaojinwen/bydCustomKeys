@@ -498,10 +498,12 @@ fun MainActivity.LearnScreenUi(s: LearnScreen) {
         SectionText(if (s.forMid) "按下方向盘中间键" else "请按下按键")
         Text(
             if (s.forMid)
-                "等待按键…\n\n按一下方向盘中间那个键（出厂是静音），识别到键值后绑定为播放/暂停。"
+                "等待按键…\n\n按一下方向盘中间那个键（出厂是静音），识别到键值后绑定为播放/暂停。" +
+                    "\n\n学习期间所有按键都被拦截，不会触发任何功能，只有返回键可用。"
             else
                 "等待按键…\n\n按下车机上任意一个物理按键，" +
-                    "识别到键值后即可设置单击 / 双击 / 长按。",
+                    "识别到键值后即可设置单击 / 双击 / 长按。" +
+                    "\n\n学习期间所有按键都被拦截，不会触发任何功能，只有返回键可用。",
             modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 18.dp),
             fontSize = 15.sp, lineHeight = 23.sp, color = pal.text.c()
         )
@@ -520,7 +522,7 @@ fun MainActivity.TestScreenUi(s: TestScreen) {
         SectionText("实时键值")
         Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
             Text(
-                if (DpadAvcService.running()) "按下车机按键，这里会显示键值…"
+                if (DpadAvcService.running()) "按下车机按键，这里会显示键值（测试期间按键全部拦截，不会触发任何功能）"
                 else "无障碍服务未运行，仅能捕获应用内按键。",
                 fontSize = 13.sp, color = pal.sub.c()
             )

@@ -225,12 +225,24 @@ public class DpadAvcService extends AccessibilityService {
             return true; // 刚学习完这个键，残余的抬起事件一并吃掉
         }
 
-        if (KeyBus.learnMode) {
-            // 保留返回键，避免学习模式下无法退出
+        // 学习页 / 测试页：把所有按键整个吃掉，一个都不许漏给系统。
+        // 漏出去的后果很具体：按到 288 会开 360、按 293 会切任务、按 291/292 会回主页/返回，
+        // 页面被顶掉之后就再也收不到后续按键，表现出来就是「没识别到按键」。
+        // 唯一放行返回键，否则进了页面出不来；页面内的返回箭头照常可用。
+        if (KeyBus.learnMode || KeyBus.testMode) {
             if (code == KeyEvent.KEYCODE_BACK) {
                 return false;
             }
+            // 先记下当前模式：emit 会回调到界面，学习页会立刻把 learnMode 关掉，
+            // 等打完日志再读就变成「测试模式」了
+            final boolean learning = KeyBus.learnMode;
             KeyBus.emit(code, action, repeat);
+            if (action == KeyEvent.ACTION_DOWN && repeat == 0
+                    && System.currentTimeMillis() - lastKeyLog > 1000) {
+                lastKeyLog = System.currentTimeMillis();
+                log("key=" + code + " (" + Keys.nameOf(code) + ") "
+                        + (learning ? "学习模式已拦截" : "测试模式已拦截"));
+            }
             return true;
         }
 
@@ -241,9 +253,6 @@ public class DpadAvcService extends AccessibilityService {
             log("router error: " + t);
         }
 
-        if (KeyBus.testMode) {
-            KeyBus.emit(code, action, repeat);
-        }
         if (action == KeyEvent.ACTION_DOWN && repeat == 0) {
             long now = System.currentTimeMillis();
             if (now - lastKeyLog > 2000) {
@@ -351,6 +360,14 @@ public class DpadAvcService extends AccessibilityService {
             ctx.sendBroadcast(it);
         } catch (Throwable t) {
             logStatic("sendAvc failed " + code + " : " + t);
+        }
+    }
+
+    /** 进入学习/测试页时清掉还在等待的手势，免得刚进去就冒出上一次的单击/长按 */
+    static void resetKeys() {
+        DpadAvcService s = sInst;
+        if (s != null) {
+            s.router.reset();
         }
     }
 

@@ -125,6 +125,22 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         super.onResume()
         KeyBus.listener = this
         cfg = KeyConfig.load(this)
+        // onPause 会把拦截模式清掉；回到前台时如果还停在 学习/测试 页，得接回来，
+        // 否则页面看着还在、按键却不再被拦截（也会漏给系统）
+        when (val top = stack.lastOrNull()) {
+            is LearnScreen -> {
+                KeyBus.learnMode = true
+                inLearn.value = true
+                learnForMid = top.forMid
+                DpadAvcService.resetKeys()
+            }
+            is TestScreen -> {
+                KeyBus.testMode = true
+                inTest.value = true
+                DpadAvcService.resetKeys()
+            }
+            else -> Unit
+        }
         tick.intValue++
         watchNight()
         syncTheme()
@@ -855,9 +871,11 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                 KeyBus.learnMode = true
                 inLearn.value = true
                 learnForMid = s.forMid
+                DpadAvcService.resetKeys()
             } else if (s is TestScreen) {
                 KeyBus.testMode = true
                 inTest.value = true
+                DpadAvcService.resetKeys()
             }
             onDispose {
                 if (s is LearnScreen) {
