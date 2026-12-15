@@ -121,6 +121,10 @@ public final class CmdLib {
         no(P, "正常模式", "整车运行模式（实验）", true);
         no(P, "经济模式", "整车运行模式（实验）", true);
 
+        final String F = "车控·高级";
+        txt(F, "车控:", "任意车控功能常量=值，常量名见「设置 → 车控功能清单」",
+                "SET_IAL_ALL_BRIGHTNESS=5", true);
+
         final String U = "界面";
         no(U, "返回", "系统返回", true);
         no(U, "回到主页", "回桌面", true);

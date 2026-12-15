@@ -423,6 +423,8 @@ private fun MainActivity.ToolsCard() {
         AppDivider()
         NavRow("车控能力探测", "列出这台车 BYD SDK 支持的车控接口") { push(SdkScreen()) }
         AppDivider()
+        NavRow("车控功能清单", "这台车能写的全部功能常量，点一下可试执行") { push(FeatureListScreen()) }
+        AppDivider()
         NavRow("配置备份与恢复", "导出 / 导入 .json，换车重装都不丢") { push(BackupScreen()) }
         AppDivider()
         NavRow("清空所有映射", "恢复默认（方向键切 360 视角）") {
@@ -656,6 +658,70 @@ fun MainActivity.SdkScreenUi(s: SdkScreen) {
     HintText(
         "结果已同时写入运行日志。把日志发回即可按你的车型补齐车控指令。",
         Modifier.padding(start = 6.dp, top = 10.dp)
+    )
+}
+
+@Composable
+fun MainActivity.FeatureListScreenUi(s: FeatureListScreen) {
+    val pal = LocalPal.current
+    val all = remember { BydCar.features() }
+    if (all.isEmpty()) {
+        HintText(
+            "这台车没提供 BYDAutoFeatureIds（或车控接口不可用），暂时列不出功能常量。\n" +
+                "先去「车控能力探测」看一眼 SDK 是否正常。",
+            Modifier.padding(start = 8.dp, top = 8.dp)
+        )
+        return
+    }
+    // 顺手把整份清单写进日志，方便发回来固化成常用别名
+    LaunchedEffect(Unit) {
+        DpadAvcService.logStatic("---- FEATURES ----\n" +
+            all.joinToString("\n") { it[0] + "=" + it[1] })
+    }
+    var q by remember { mutableStateOf("") }
+    AppCard {
+        SectionText("搜索（共 " + all.size + " 个）")
+        AppInput("输入片段，如 WINDOW / LIGHT", q, { q = it }, Modifier.padding(6.dp))
+    }
+    val shown = if (q.isBlank()) all else all.filter { it[0].contains(q, true) }
+    AppCard {
+        SectionText("功能常量 " + shown.size + " 个")
+        if (shown.isEmpty()) {
+            Text("没有匹配的常量", modifier = Modifier.padding(14.dp),
+                fontSize = 13.sp, color = pal.sub.c())
+        } else {
+            shown.forEachIndexed { i, f ->
+                if (i > 0) AppDivider()
+                val name = f[0]
+                RowItem(onClick = {
+                    showSheet("「" + name + "」") {
+                        OptionRow("试执行一次（值 = 1）") {
+                            closeSheet()
+                            val ok = BydCar.featureStrict(name, 1)
+                            DpadAvcService.toast(
+                                if (ok) "已下发 " + name else "这台车不接受 " + name
+                            )
+                        }
+                        OptionRow("复制常量名") {
+                            closeSheet()
+                            copyText("feature", name)
+                            DpadAvcService.toast("已复制 " + name)
+                        }
+                    }
+                }) {
+                    Column(Modifier.weight(1f)) {
+                        Text(name, fontSize = 13.sp, color = pal.text.c())
+                        Text("常量值 " + f[1], fontSize = 11.sp, color = pal.muted2.c())
+                    }
+                    Text("›", fontSize = 17.sp, color = pal.muted2.c())
+                }
+            }
+        }
+    }
+    HintText(
+        "用法：在任意指令里写「车控:「 + 常量名 + 」=值」，比如 车控:" + all[0][0] + "=1。" +
+            "值一般是 0/1 开关或 0~100 百分比，按功能不同。",
+        Modifier.padding(start = 6.dp, top = 8.dp)
     )
 }
 

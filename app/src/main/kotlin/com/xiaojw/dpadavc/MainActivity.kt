@@ -116,6 +116,16 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         super.onDestroy()
     }
 
+    /** 复制一段文字到剪贴板（车控功能清单里复制常量名用） */
+    fun copyText(label: String, text: String) {
+        try {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        } catch (t: Throwable) {
+            uiLog("copyText failed: " + t)
+        }
+    }
+
     override fun onConfigurationChanged(c: android.content.res.Configuration) {
         super.onConfigurationChanged(c)
         syncTheme()
@@ -911,6 +921,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             is TestScreen -> TestScreenUi(s)
             is LogScreen -> LogScreenUi(s)
             is SdkScreen -> SdkScreenUi(s)
+            is FeatureListScreen -> FeatureListScreenUi(s)
             is KeyEditScreen -> KeyEditScreenUi(s)
             is ActionPickerScreen -> ActionPickerUi(s)
             is ViewPickerScreen -> ViewPickerUi(s)
@@ -967,6 +978,10 @@ class LogScreen : Screen() {
 
 class SdkScreen : Screen() {
     override val title = "车控能力探测"
+}
+
+class FeatureListScreen : Screen() {
+    override val title = "车控功能清单"
 }
 
 class KeyEditScreen(val code: Int) : Screen() {

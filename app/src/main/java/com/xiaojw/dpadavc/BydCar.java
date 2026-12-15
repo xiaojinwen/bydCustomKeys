@@ -668,6 +668,67 @@ public final class BydCar {
             {"路面模式", ENERGY, "ENERGY_ROAD_SURFACE_MODE"},
     };
 
+    /**
+     * 列出当前车机 BYDAutoFeatureIds 里的全部常量（名字 -> 值）。
+     * 「车控功能清单」页用它把"这台车还能控什么"直接摆出来，不用靠猜常量名。
+     */
+    static List<String[]> features() {
+        List<String[]> out = new ArrayList<String[]>();
+        try {
+            Class<?> c = Class.forName(FEATURE_IDS);
+            for (Field f : c.getFields()) {
+                if (f.getType() != int.class) {
+                    continue;
+                }
+                try {
+                    out.add(new String[]{f.getName(), String.valueOf(f.getInt(null))});
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("features 读取失败: " + cause(t));
+        }
+        java.util.Collections.sort(out, new java.util.Comparator<String[]>() {
+            @Override
+            public int compare(String[] a, String[] b) {
+                return a[0].compareTo(b[0]);
+            }
+        });
+        return out;
+    }
+
+    /**
+     * 严格版 feature 写入（给「车控:常量名=值」用）：
+     * 常量不存在 / 设备缺失 / 抛异常都返回 false，依次试 设置 -> 车身 -> 能量 三个设备。
+     */
+    static boolean featureStrict(String name, int value) {
+        int id = constInt(FEATURE_IDS, -1, name);
+        if (id < 0) {
+            DpadAvcService.logStatic("车控 " + name + " 不在本车 BYDAutoFeatureIds 里");
+            return false;
+        }
+        String[] devices = {SETTING, BODY, ENERGY};
+        for (String cls : devices) {
+            Object dev = device(cls);
+            if (dev == null) {
+                continue;
+            }
+            try {
+                Class<?> evCls = Class.forName(EVENT_VALUE);
+                Object ev = evCls.newInstance();
+                evCls.getField("intArrayValue").set(ev, new int[]{value});
+                Method m = dev.getClass().getMethod("set", int[].class, evCls);
+                Object r = m.invoke(dev, new int[]{id}, ev);
+                DpadAvcService.logStatic("车控 " + name + "(" + id + ")=" + value
+                        + " via " + simple(cls) + " -> " + r);
+                return true;
+            } catch (Throwable t) {
+                DpadAvcService.logStatic("车控 " + name + " via " + simple(cls) + " 失败: " + cause(t));
+            }
+        }
+        return false;
+    }
+
     /** 按别名写 feature；未知别名返回 false（由调用方决定是否算「不认识」） */
     static boolean featureByName(String alias, int value) {
         for (String[] f : FEATURES) {

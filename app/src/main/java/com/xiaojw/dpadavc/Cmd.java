@@ -325,6 +325,14 @@ public final class Cmd {
         if (BydCar.hasSwitch(name)) {
             return BydCar.setSwitch(name, on);
         }
+        // 任意车控功能常量：车控:SET_XXX=值（名字从「设置 → 车控功能清单」里抄）
+        if (name.matches("[A-Z][A-Z0-9_]{2,}")) {
+            boolean ok = BydCar.featureStrict(name, num(val, on ? 1 : 0));
+            if (!ok) {
+                DpadAvcService.toast("车控 " + name + " 未生效，看日志");
+            }
+            return true; // 语法已认下，成败由 featureStrict 记日志 + 失败提示
+        }
         return false;
     }
 
