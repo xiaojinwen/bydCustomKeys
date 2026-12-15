@@ -877,25 +877,36 @@ private fun MainActivity.GestureRow(s: KeyEditScreen, name: String, action: Stri
 @Composable
 fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
     val pal = LocalPal.current
+    var q by remember { mutableStateOf("") }
+
+    // 顶部搜索：名字太多时直接搜，不用一层层翻
     AppCard {
-        SectionText("基础")
-        PickRow("未设置（保持原功能）", "由 root 重放原键值") { applyAction(s.edit, s.gesture, "") }
-        AppDivider()
-        PickRow("拦截（无动作）", "吞掉该手势，系统不响应") { applyAction(s.edit, s.gesture, Actions.NONE) }
+        AppInput("搜索：指令 / 指令集", q, { q = it }, Modifier.padding(6.dp))
     }
-    AppCard {
-        SectionText("360 影像")
-        PickRow("切换固定视角", "前视 / 后视 / 左视 / 右视 / 广角 / 3D") {
-            push(ViewPickerScreen(s.edit, s.gesture))
+    if (q.isNotBlank()) {
+        val hits = searchActions(q)
+        AppCard {
+            SectionText("搜索结果 " + hits.size)
+            if (hits.isEmpty()) {
+                Text(
+                    "没找到。换个词试试，比如「温度」「360」「静音」「语音」。",
+                    modifier = Modifier.padding(14.dp),
+                    fontSize = 13.sp, lineHeight = 18.sp, color = pal.sub.c()
+                )
+            } else {
+                hits.take(40).forEachIndexed { i, h ->
+                    if (i > 0) AppDivider()
+                    PickRow(h[0], h[1]) { applyAction(s.edit, s.gesture, h[2]) }
+                }
+            }
         }
-        AppDivider()
-        PickRow("前视循环", "前视 2D ⇄ 前广角") { applyAction(s.edit, s.gesture, "avccycle:front") }
-        AppDivider()
-        PickRow("后视循环", "后视 2D ⇄ 后广角") { applyAction(s.edit, s.gesture, "avccycle:rear") }
+        HintText("点一条就直接挂到这个手势上。", Modifier.padding(start = 6.dp, top = 6.dp))
+        return
     }
+
+    // 指令：能写成指令的一律走这里，配置界面不再重复摆一份
     AppCard {
         SectionText("指令")
-        // 常用指令直接点：省掉「进构建器 → 选分类 → 填参数」那一串
         Text(
             "常用（点一下即绑定）",
             modifier = Modifier.padding(start = 14.dp, top = 2.dp),
@@ -913,45 +924,31 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
             }
         }
         AppDivider()
-        PickRow("配置指令", "从列表里选，带参数的直接选值，不用敲语法") {
-            val cur = when (s.gesture) {
-                1 -> s.edit.draft.single
-                2 -> s.edit.draft.dbl
-                else -> s.edit.draft.lng
-            }
-            val pre = if ("cmd" == Actions.typeOf(cur)) Actions.argOf(cur) else ""
-            push(KeyCmdScreen(s.edit, s.gesture, pre))
-        }
-        AppDivider()
-        PickRow("直接选用指令", "不编辑，直接把一条指令挂到这个手势上") {
+        PickRow("选一条指令", "带参数的直接选值，分类和搜索都在里面") {
             push(CmdListScreen(null, s.edit, s.gesture))
         }
         AppDivider()
-        PickRow("引用指令集", "直接把这个手势挂到某个指令集上") {
+        PickRow("引用指令集", "多步骤先在「指令集」里编排好（可拖动排序），这里只引用") {
             push(CmdSetListScreen { cmd -> applyAction(s.edit, s.gesture, "cmd:$cmd") })
         }
     }
+
+    // 只有指令表达不了的动作才放在这里
     AppCard {
-        SectionText("系统")
-        PickRow("全局动作", "返回 / 主页 / 最近任务 / 通知栏 …") {
-            push(GlobalPickerScreen(s.edit, s.gesture))
+        SectionText("特殊动作")
+        PickRow("未设置（保持原功能）", "由 root 重放原键值") {
+            applyAction(s.edit, s.gesture, "")
         }
         AppDivider()
-        PickRow("启动应用", "从已安装应用里选，可搜索") {
-            showAppChooser("启动应用", false) { pkg, _ ->
-                applyAction(s.edit, s.gesture, "app:$pkg")
-            }
-        }
-        AppDivider()
-        PickRow("打开指定界面", "先从应用里选包名，再补类名") {
-            push(InputScreen(s.edit, s.gesture, "打开指定界面", "act:",
-                "com.byd.avc/com.byd.avc.MainActivity", true))
+        PickRow("拦截（无动作）", "吞掉该手势，系统不响应") {
+            applyAction(s.edit, s.gesture, Actions.NONE)
         }
         AppDivider()
         PickRow("重放原按键", "由 root 注入原键值，保留系统功能") {
             applyAction(s.edit, s.gesture, "orig")
         }
     }
+
     AppCard {
         SectionText("高级")
         PickRow("发送广播", "动作 | 额外参数=整数") {
@@ -968,16 +965,13 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
             push(InputScreen(s.edit, s.gesture, "注入按键", "key:", "24", false))
         }
         AppDivider()
-        PickRow("执行命令", "root shell") {
-            push(InputScreen(s.edit, s.gesture, "执行命令", "sh:", "input keyevent 3", false))
-        }
-        AppDivider()
         PickRow("打开链接", "http:// 或 scheme") {
             push(InputScreen(s.edit, s.gesture, "打开链接", "url:", "https://", false))
         }
         AppDivider()
-        PickRow("提示文字", "弹出一个 Toast") {
-            push(InputScreen(s.edit, s.gesture, "提示文字", "toast:", "已执行", false))
+        PickRow("打开指定界面", "选包名，再补类名") {
+            push(InputScreen(s.edit, s.gesture, "打开指定界面", "act:",
+                "com.byd.avc/com.byd.avc.MainActivity", true))
         }
     }
 }
@@ -1409,6 +1403,29 @@ fun MainActivity.CmdListScreenUi(s: CmdListScreen) {
             "点一条就加进去并返回上一页；要加好几条，回到上一页再点一次「＋ 添加指令」。",
         Modifier.padding(start = 6.dp, top = 10.dp)
     )
+}
+
+/** 配置界面的搜索：指令库 + 指令集，返回 {标题, 副标题, 动作} */
+private fun MainActivity.searchActions(q: String): List<Array<String>> {
+    val key = q.trim()
+    val out = ArrayList<Array<String>>()
+    if (key.isEmpty()) return out
+    for (it in CmdLib.items()) {
+        if (!it.ok || "不可用" == it.group) continue
+        if (it.cmd.contains(key, true) || it.desc.contains(key, true)) {
+            out.add(arrayOf(it.cmd, it.group + " · " + it.desc, "cmd:" + it.cmd))
+        }
+    }
+    try {
+        CmdBook.load(this).forEach { set ->
+            if (set.name.contains(key, true)) {
+                out.add(arrayOf("指令集:" + set.name, "引用这个指令集", "cmd:指令集:" + set.name))
+            }
+        }
+    } catch (t: Throwable) {
+        // 指令集读失败不影响搜索指令
+    }
+    return out
 }
 
 private fun MainActivity.pickCmdItem(s: CmdListScreen, it: CmdLib.Item) {

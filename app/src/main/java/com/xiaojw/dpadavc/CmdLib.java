@@ -96,6 +96,8 @@ public final class CmdLib {
         no(V, "启动360", "调出全景影像", true);
         no(V, "关摄像头", "退出全景界面", true);
         num(V, "摄像头", "0 前 / 1 后 / 2 左 / 3 右", true, 0, 3, 1, 0, "");
+        no(V, "360前视循环", "前视 2D ⇄ 前广角 来回切", true);
+        no(V, "360后视循环", "后视 2D ⇄ 后广角 来回切", true);
 
         final String C = "车控·设置";
         num(C, "SOC:", "保电目标点（混动）", true, 15, 70, 1, 25, "%");

@@ -398,6 +398,14 @@ public final class Cmd {
             CmdRun.key(288);
             return true;
         }
+        if ("360前视循环".equals(s) || "前视循环".equals(s)) {
+            Actions.run(ctx, "avccycle:front", 0);
+            return true;
+        }
+        if ("360后视循环".equals(s) || "后视循环".equals(s)) {
+            Actions.run(ctx, "avccycle:rear", 0);
+            return true;
+        }
         if ("安全环顾".equals(s)) {
             // 进 3D 后逐个视角切换，形成绕车一周
             CmdRun.avc(3012);
