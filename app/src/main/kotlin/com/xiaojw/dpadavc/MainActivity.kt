@@ -1109,6 +1109,11 @@ class SetCmdScreen(val orig: CmdBook.Set?) :
     CmdBuildScreen(if (orig == null) "新建指令集" else "编辑指令集") {
     var nameDraft by mutableStateOf(orig?.name ?: "")
 
+    init {
+        // 编辑已有指令集时必须把内容读回草稿，否则页面是空的（之前就是漏了这句）
+        draft = orig?.body ?: ""
+    }
+
     override fun precheck(): Boolean {
         if (nameDraft.trim().isEmpty()) {
             DpadAvcService.toast("先给指令集起个名字")

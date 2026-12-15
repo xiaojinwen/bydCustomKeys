@@ -4,6 +4,7 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,10 +20,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import java.io.RandomAccessFile
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -986,10 +993,17 @@ fun MainActivity.CmdBuildScreenUi(s: CmdBuildScreen) {
                 fontSize = 13.sp, lineHeight = 18.sp, color = pal.sub.c()
             )
         } else {
+            // 行高表：拖动换位时按实际高度判断跨过几行
+            val heights = remember { mutableStateMapOf<Int, Int>() }
             steps.forEachIndexed { i, text ->
                 if (i > 0) AppDivider()
-                StepRow(s, i, text)
+                StepRow(s, i, text, heights, steps.size)
             }
+            Text(
+                "按住左侧 ≡ 上下拖动可以调整执行顺序",
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+                fontSize = 11.sp, color = pal.muted2.c()
+            )
         }
     }
     DpButton("＋ 添加指令", true, Modifier.padding(top = 10.dp, bottom = 12.dp)) {
@@ -1069,7 +1083,13 @@ fun MainActivity.CmdBuildScreenUi(s: CmdBuildScreen) {
 }
 
 @Composable
-private fun MainActivity.StepRow(s: CmdBuildScreen, idx: Int, text: String) {
+private fun MainActivity.StepRow(
+    s: CmdBuildScreen,
+    idx: Int,
+    text: String,
+    heights: MutableMap<Int, Int>,
+    total: Int
+) {
     val pal = LocalPal.current
     var armed by remember { mutableStateOf(false) }
     LaunchedEffect(armed) {
@@ -1078,7 +1098,47 @@ private fun MainActivity.StepRow(s: CmdBuildScreen, idx: Int, text: String) {
             if (armed) armed = false
         }
     }
-    RowItem {
+    // 拖动换位：拖动中只做位移，抬手才真正换位置，避免中途列表身份变化导致手势丢失
+    var dragY by remember { mutableStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+
+    RowItem(
+        Modifier
+            .onGloballyPositioned { heights[idx] = it.size.height }
+            .graphicsLayer { translationY = dragY }
+            .zIndex(if (dragging) 1f else 0f)
+    ) {
+        Text(
+            "≡",
+            modifier = Modifier
+                .defaultMinSize(minWidth = 30.dp)
+                .pointerInput(idx, text) {
+                    detectDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragCancel = { dragging = false; dragY = 0f },
+                        onDragEnd = {
+                            dragging = false
+                            val to = targetIndex(idx, dragY, heights, total)
+                            if (to != idx) {
+                                val list = s.steps().toMutableList()
+                                if (idx < list.size) {
+                                    val item = list.removeAt(idx)
+                                    list.add(to.coerceIn(0, list.size), item)
+                                    s.setSteps(list)
+                                    DpadAvcService.toast("已移到第 " + (to + 1) + " 位")
+                                }
+                            }
+                            dragY = 0f
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragY += amount.y
+                        }
+                    )
+                }
+                .padding(vertical = 10.dp),
+            fontSize = 17.sp, color = if (dragging) pal.accent.c() else pal.muted2.c()
+        )
         Text(
             (idx + 1).toString(),
             modifier = Modifier.defaultMinSize(minWidth = 26.dp),
@@ -1118,6 +1178,32 @@ private fun MainActivity.StepRow(s: CmdBuildScreen, idx: Int, text: String) {
             color = if (armed) pal.warn.c() else pal.muted.c()
         )
     }
+}
+
+/**
+ * 拖动落点：从 from 往拖动方向逐行累加高度，越过半行算跨过一行。
+ * 行高取实际测量值（双指令那种两段式行更高），没量到就按 96px 估。
+ */
+private fun targetIndex(from: Int, dragY: Float, heights: Map<Int, Int>, total: Int): Int {
+    if (dragY == 0f) return from
+    var i = from
+    var left = abs(dragY)
+    if (dragY > 0) {
+        while (i + 1 < total) {
+            val h = (heights[i + 1] ?: 96).toFloat()
+            if (left < h * 0.5f) break
+            left -= h
+            i++
+        }
+    } else {
+        while (i > 0) {
+            val h = (heights[i - 1] ?: 96).toFloat()
+            if (left < h * 0.5f) break
+            left -= h
+            i--
+        }
+    }
+    return i
 }
 
 @Composable
