@@ -200,6 +200,16 @@ public final class Cmd {
         return ok;
     }
 
+    /** 通用开关收尾：成功播报，失败 toast —— 车控不生效时别只喊成功骗人 */
+    private static boolean sayOk(Context ctx, boolean ok, String label) {
+        if (ok) {
+            say(ctx, label);
+        } else {
+            DpadAvcService.toast(label + "失败：本车没有该车控通道");
+        }
+        return ok;
+    }
+
     private static boolean withArg(Context ctx, String head, String arg, int depth) {
         String h = norm(head);
         if ("启动应用".equals(h) || "启动".equals(h)) {
@@ -327,8 +337,31 @@ public final class Cmd {
             }
             return carControl(arg.substring(0, eq).trim(), arg.substring(eq + 1).trim());
         }
-        if ("仪表亮度".equals(h) || "LED亮度".equals(h) || "节目".equals(h)
-                || "节目组".equals(h)) {
+        if ("仪表亮度".equals(h)) {
+            int v = num(arg, 10);
+            boolean ok = BydCar.instrumentBright(v);
+            if (ok) {
+                DpadAvcService.toast("仪表亮度 " + v);
+            } else {
+                DpadAvcService.toast("仪表亮度调不了：本车没有该通道");
+            }
+            return ok;
+        }
+        // 座椅通风 / 加热档位：0 = 关，1~3 档
+        if (h.endsWith("通风") || h.endsWith("加热")) {
+            int area = h.contains("主驾") ? 1 : h.contains("副驾") ? 2
+                    : h.contains("左后") ? 3 : h.contains("右后") ? 4 : 0;
+            if (area > 0) {
+                boolean heat = h.endsWith("加热");
+                int lv = Math.max(0, Math.min(3, num(arg, 0)));
+                boolean ok = heat ? BydCar.seatHeat(area, lv) : BydCar.seatVentilate(area, lv);
+                DpadAvcService.toast(ok
+                        ? (h + (lv == 0 ? " 已关闭" : " 设为 " + lv + " 档"))
+                        : (h + "不可用：本车没有该座椅通道"));
+                return ok;
+            }
+        }
+        if ("LED亮度".equals(h) || "节目".equals(h) || "节目组".equals(h)) {
             return notSupported(h);
         }
         if ("MQTT".equals(h) || "音效".equals(h) || "车模型".equals(h) || "车模".equals(h)
@@ -456,6 +489,53 @@ public final class Cmd {
         if ("解锁".equals(s) || "开锁".equals(s) || "解锁车门".equals(s)) {
             BydCar.doorLock(false);
             return true;
+        }
+
+        // ---------------- 舒适域（对标迪粉桌面） ----------------
+        if ("开无线充".equals(s) || "无线充电开".equals(s)) {
+            return sayOk(ctx, BydCar.wirelessCharge(true), "无线充电开");
+        }
+        if ("关无线充".equals(s) || "无线充电关".equals(s)) {
+            return sayOk(ctx, BydCar.wirelessCharge(false), "无线充电关");
+        }
+        if ("日行灯开".equals(s) || "静默打开日行灯".equals(s)) {
+            return sayOk(ctx, BydCar.dayRunningLight(true), "日行灯开");
+        }
+        if ("日行灯关".equals(s) || "静默关闭日行灯".equals(s)) {
+            return sayOk(ctx, BydCar.dayRunningLight(false), "日行灯关");
+        }
+        if ("引擎模拟开".equals(s)) {
+            return sayOk(ctx, BydCar.engineVoice(true), "引擎模拟开");
+        }
+        if ("引擎模拟关".equals(s)) {
+            return sayOk(ctx, BydCar.engineVoice(false), "引擎模拟关");
+        }
+        if ("氛围灯律动开".equals(s) || "氛围灯律动".equals(s)) {
+            return sayOk(ctx, BydCar.lightRhythm(true), "氛围灯律动开");
+        }
+        if ("氛围灯律动关".equals(s)) {
+            return sayOk(ctx, BydCar.lightRhythm(false), "氛围灯律动关");
+        }
+        if ("开后备箱".equals(s) || "后备箱开".equals(s)) {
+            return sayOk(ctx, BydCar.backDoor(true), "后备箱开");
+        }
+        if ("关后备箱".equals(s) || "后备箱关".equals(s)) {
+            return sayOk(ctx, BydCar.backDoor(false), "后备箱关");
+        }
+        if ("里程1清零".equals(s)) {
+            return sayOk(ctx, BydCar.clearMileage(1), "里程 1 已清零");
+        }
+        if ("里程2清零".equals(s)) {
+            return sayOk(ctx, BydCar.clearMileage(2), "里程 2 已清零");
+        }
+        if (s.endsWith("按摩开") || s.endsWith("按摩关")) {
+            int area = s.contains("主驾") || s.contains("左前") ? 1
+                    : s.contains("副驾") || s.contains("右前") ? 2
+                    : s.contains("左后") ? 3 : s.contains("右后") ? 4 : 0;
+            if (area > 0) {
+                boolean on = s.endsWith("按摩开");
+                return sayOk(ctx, BydCar.seatMassage(area, on), s);
+            }
         }
 
         // 360 / 摄像头

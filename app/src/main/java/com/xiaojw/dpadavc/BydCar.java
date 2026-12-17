@@ -37,6 +37,10 @@ public final class BydCar {
     static final String CHARGER = "android.hardware.bydauto.charger.BYDAutoChargerDevice";
     /** 充电/保电域（SOC 保电开关在这里，注意不是上面的 charger 域） */
     static final String CHARGING = "android.hardware.bydauto.charging.BYDAutoChargingDevice";
+    /** 仪表域（里程清零、仪表背光） */
+    static final String INSTRUMENT = "android.hardware.bydauto.instrument.BYDAutoInstrumentDevice";
+    /** 发动机域（低速行人提示音 / 引擎模拟） */
+    static final String ENGINE = "android.hardware.bydauto.engine.BYDAutoEngineDevice";
     static final String SPECIAL = "android.hardware.bydauto.special.BYDAutoSpecialDevice";
 
     private static final Map<String, Object> INST = new HashMap<String, Object>();
@@ -642,6 +646,127 @@ public final class BydCar {
         return featureStrict("CHARGING_SOC_SAVE_SWITCH_SET", v);
     }
 
+    // ---------------- 舒适域（对标迪粉桌面的车控指令） ----------------
+    // 这些功能的写通道都是 SDK 的 FeatureIds「_SET」项，值取自对应设备类的枚举常量；
+    // 常量名改动的车型会退到默认值，失败只记日志 + toast，不会乱发。
+
+    /** 开关型 feature 的通用写法：true/false -> 两个枚举常量名 */
+    private static boolean featureOnOff(String dev, String feat, boolean on,
+                                        String onName, String offName, int defOn, int defOff) {
+        int v = on ? constInt(dev, defOn, onName) : constInt(dev, defOff, offName);
+        if (feature(dev, feat, v)) {
+            return true;
+        }
+        return featureStrict(feat, v);
+    }
+
+    /** 手机无线充电 开/关（充电域：CHARGE_WIRELESS_CHARGING_ON=1 / OFF=2） */
+    static boolean wirelessCharge(boolean on) {
+        return featureOnOff(CHARGING, "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET", on,
+                "CHARGE_WIRELESS_CHARGING_ON", "CHARGE_WIRELESS_CHARGING_OFF", 1, 2);
+    }
+
+    /** 日行灯 开/关（灯光域：DAY_RUNNING_LIGHT_ON=1 / OFF=2） */
+    static boolean dayRunningLight(boolean on) {
+        return featureOnOff(LIGHT, "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", on,
+                "DAY_RUNNING_LIGHT_ON", "DAY_RUNNING_LIGHT_OFF", 1, 2);
+    }
+
+    /** 引擎模拟（低速行人提示音）开/关（发动机域：ON=1 / OFF=0） */
+    static boolean engineVoice(boolean on) {
+        return featureOnOff(ENGINE, "ENGINE_VOICE_SIMULATOR_STATE_SET", on,
+                "ENGINE_VOICE_SIMULATOR_ON", "ENGINE_VOICE_SIMULATOR_OFF", 1, 0);
+    }
+
+    /** 氛围灯音乐律动 开/关 */
+    static boolean lightRhythm(boolean on) {
+        return feature(LIGHT, "LIGHT_MUSIC_RHYTHM_MODE_SET", on ? 1 : 0)
+                || featureStrict("LIGHT_MUSIC_RHYTHM_MODE_SET", on ? 1 : 0);
+    }
+
+    /** 电动尾门：true 打开 / false 关闭（设置域的电动尾门模式开关） */
+    static boolean backDoor(boolean open) {
+        return feature(SETTING, "SET_CAR_BACK_DOOR_ELECTRIC_MODE_SET", open ? 1 : 0)
+                || featureStrict("SET_CAR_BACK_DOOR_ELECTRIC_MODE_SET", open ? 1 : 0);
+    }
+
+    /** 里程 1 / 2 清零（仪表域，值 1 触发） */
+    static boolean clearMileage(int which) {
+        String f = which == 2 ? "INSTRUMENT_CLEAR_MILEAGE2_SET" : "INSTRUMENT_CLEAR_MILEAGE1_SET";
+        boolean ok = feature(INSTRUMENT, f, 1);
+        DpadAvcService.logStatic("里程" + which + " 清零 -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 仪表背光亮度 1~22 */
+    static boolean instrumentBright(int level) {
+        int v = Math.max(1, Math.min(22, level));
+        boolean ok = feature(INSTRUMENT, "INSTRUMENT_BACKLIGHT_BRIGHTNESS_SET", v);
+        DpadAvcService.logStatic("仪表亮度 " + v + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 座椅位置 -> AC 域 feature 名（1 主驾 / 2 副驾 / 3 左后 / 4 右后） */
+    private static String seatFeature(int area, boolean heat) {
+        String p;
+        switch (area) {
+            case 1:
+                p = "AC_MAIN_DRIVE_SEAT_";
+                break;
+            case 2:
+                p = "AC_PASSENGER_SEAT_";
+                break;
+            case 3:
+                p = "AC_REAR_LEFT_SEAT_";
+                break;
+            default:
+                p = "AC_REAR_RIGHT_SEAT_";
+                break;
+        }
+        return p + (heat ? "HEATING" : "VENTILATING") + "_LEVEL_SET";
+    }
+
+    /** 座椅通风档位：0 = 关，1~3 档 */
+    static boolean seatVentilate(int area, int level) {
+        int v = Math.max(0, Math.min(3, level));
+        boolean ok = feature(AC, seatFeature(area, false), v);
+        DpadAvcService.logStatic("座椅通风 area=" + area + " 档=" + v + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 座椅加热档位：0 = 关，1~3 档 */
+    static boolean seatHeat(int area, int level) {
+        int v = Math.max(0, Math.min(3, level));
+        boolean ok = feature(AC, seatFeature(area, true), v);
+        DpadAvcService.logStatic("座椅加热 area=" + area + " 档=" + v + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 座椅按摩 开/关（设置域；开=波浪模式，关=CLOSE） */
+    static boolean seatMassage(int area, boolean on) {
+        String f;
+        switch (area) {
+            case 1:
+                f = "SET_FRONT_LEFT_SEAT_MASSAGE_MODE_SET";
+                break;
+            case 2:
+                f = "SET_FRONT_RIGHT_SEAT_MASSAGE_MODE_SET";
+                break;
+            case 3:
+                f = "SET_REAR_LEFT_SEAT_MASSAGE_MODE_SET";
+                break;
+            default:
+                f = "SET_REAR_RIGHT_SEAT_MASSAGE_MODE_SET";
+                break;
+        }
+        int v = on ? constInt(SETTING, 2, "MASSAGE_MODE_WAVE")
+                : constInt(SETTING, 1, "MASSAGE_MODE_CLOSE");
+        boolean ok = feature(SETTING, f, v) || featureStrict(f, v);
+        DpadAvcService.logStatic("座椅按摩 area=" + area + " " + (on ? "开" : "关") + " -> "
+                + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
     /** 能量回馈强度：true=标准，false=较大 */
     static boolean energyFeedback(boolean standard) {
         int v = constInt(SETTING, standard ? 1 : 2,
@@ -809,7 +934,7 @@ public final class BydCar {
             DpadAvcService.logStatic("车控 " + name + " 不在本车 BYDAutoFeatureIds 里");
             return false;
         }
-        String[] devices = {SETTING, BODY, ENERGY, CHARGING};
+        String[] devices = {SETTING, BODY, ENERGY, CHARGING, AC, LIGHT, INSTRUMENT, ENGINE};
         for (String cls : devices) {
             Object dev = device(cls);
             if (dev == null) {
