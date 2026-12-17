@@ -1,3 +1,6 @@
+# 全仓库文本统一 LF（本机 core.autocrlf=true，不加这条 checkout 会被转成 CRLF）
+* text=auto eol=lf
+
 # 模块脚本必须 LF：CRLF 会让 Magisk 的 sh 执行失败（刷入异常 / 开机不自启）
 *.sh            text eol=lf
 *.prop          text eol=lf
