@@ -1,13 +1,19 @@
 package com.xiaojw.dpadavc;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 /**
  * 空调模式：由「空调模式切换」指令进入的临时模式。
  *  - 生效期间：方向键全局调温度/风量（每按一次续签超时），中间键 = 空调开关
- *  - 默认 10 秒无方向键操作自动退出（惰性判定：下一次按键时检查过期）
+ *  - 默认 10 秒无方向键操作自动退出
  *  - 再次执行指令可手动退出
+ *
+ * <p>超时由主线程定时器主动触发：到点立刻退出并 toast + 语音。
+ * 早期版本是惰性判定（只在收到下一个按键时才检查是否过期），所以用户看到的是
+ * 「早就该退出了，非要等我按一下方向键才弹出超时提醒」。
  */
 final class AcMode {
 
@@ -17,6 +23,19 @@ final class AcMode {
     private static boolean active = false;
     /** 本轮模式的过期时刻（elapsedRealtime 基准） */
     private static long until = 0L;
+
+    private static final Handler H = new Handler(Looper.getMainLooper());
+
+    /** 到点主动退出：让状态和提示同时发生，不用等下一次按键 */
+    private static final Runnable EXPIRE = new Runnable() {
+        @Override
+        public void run() {
+            if (active && SystemClock.elapsedRealtime() >= until) {
+                exit();
+                notifyExit("（超时）");
+            }
+        }
+    };
 
     private AcMode() {
     }
@@ -52,22 +71,23 @@ final class AcMode {
 
     static void enter() {
         active = true;
-        until = SystemClock.elapsedRealtime() + TIMEOUT_MS;
+        schedule();
     }
 
     static void exit() {
         active = false;
         until = 0L;
+        H.removeCallbacks(EXPIRE);
     }
 
-    /** 是否处于空调模式；到期则惰性退出（按键路径用这个，超时会提示） */
+    /** 是否处于空调模式；到期则退出（按键路径用这个） */
     static boolean on() {
         return on(true);
     }
 
     /**
-     * @param notifyTimeout 到期时是否 toast + 语音。按键路径传 true —— 否则用户按方向键
-     *                      发现没在调温度，会以为功能坏了；指令切换传 false，免得一进一出连喊两句。
+     * @param notifyTimeout 到期时是否 toast + 语音。正常到点由 {@link #EXPIRE} 主动提示；
+     *                      保留这个参数是为了覆盖「定时器被系统掐掉」的极端情况，别让状态卡死。
      */
     static boolean on(boolean notifyTimeout) {
         if (!active) {
@@ -85,10 +105,17 @@ final class AcMode {
         return true;
     }
 
-    /** 方向键操作后续签自动退出时间 */
+    /** 方向键操作后续签自动退出时间，并重排定时器 */
     static void renew() {
         if (active) {
-            until = SystemClock.elapsedRealtime() + TIMEOUT_MS;
+            schedule();
         }
+    }
+
+    /** 重排定时器：按当前时刻重算 until，并撤掉旧的定时任务 */
+    private static void schedule() {
+        until = SystemClock.elapsedRealtime() + TIMEOUT_MS;
+        H.removeCallbacks(EXPIRE);
+        H.postDelayed(EXPIRE, TIMEOUT_MS + 200L);
     }
 }

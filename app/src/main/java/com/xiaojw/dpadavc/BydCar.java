@@ -35,6 +35,8 @@ public final class BydCar {
     static final String POWER = "android.hardware.bydauto.power.BYDAutoPowerDevice";
     static final String STAT = "android.hardware.bydauto.statistic.BYDAutoStatisticDevice";
     static final String CHARGER = "android.hardware.bydauto.charger.BYDAutoChargerDevice";
+    /** 充电/保电域（SOC 保电开关在这里，注意不是上面的 charger 域） */
+    static final String CHARGING = "android.hardware.bydauto.charging.BYDAutoChargingDevice";
     static final String SPECIAL = "android.hardware.bydauto.special.BYDAutoSpecialDevice";
 
     private static final Map<String, Object> INST = new HashMap<String, Object>();
@@ -109,6 +111,29 @@ public final class BydCar {
                 }
             }
         } catch (Throwable ignored) {
+        }
+        return def;
+    }
+
+    /**
+     * 按名字找 BYDAutoFeatureIds 里的 feature id。
+     *
+     * <p>SDK 把常量同时声明在顶级类和 {@code $Energy} / {@code $Charging} 这类内部类里，
+     * 老版本只查顶级类；个别车型的顶级类缺字段时就会「常量没找到 → 指令静默失败」。
+     * 这里顶级类找不到就按模块依次翻内部类，都找不到才返回 def。
+     */
+    static int featId(String name, int def) {
+        int miss = Integer.MIN_VALUE;
+        int v = constInt(FEATURE_IDS, miss, name);
+        if (v != miss) {
+            return v;
+        }
+        String[] inners = {"Energy", "Charging", "Setting", "Bodywork", "Ac", "Light", "Power"};
+        for (String inner : inners) {
+            v = constInt(FEATURE_IDS + "$" + inner, miss, name);
+            if (v != miss) {
+                return v;
+            }
         }
         return def;
     }
@@ -574,6 +599,49 @@ public final class BydCar {
         return setInt("setSOCTarget", Math.max(15, Math.min(70, pct)));
     }
 
+    // ---------------- 整车运行模式 / 保电（能量域 feature 通道） ----------------
+
+    /**
+     * 整车运行模式：ECONOMY / SPORT / NORMAL。
+     *
+     * <p>值必须取 SDK 常量 {@code ENERGY_OPERATION_ECONOMY(1)}、{@code _SPORT(2)}、
+     * {@code _NORMAL(3)}。早期版本按 0/1/2 硬编码「运动=1、经济=2、正常=0」，
+     * 实际效果是点经济变成运动、点正常无效 —— 这是「经济模式有问题」的根因。
+     */
+    static boolean operationMode(String which) {
+        int v = constInt(ENERGY, Integer.MIN_VALUE, "ENERGY_OPERATION_" + which);
+        if (v == Integer.MIN_VALUE) {
+            DpadAvcService.logStatic("ENERGY_OPERATION_" + which + " 未在当前车机 SDK 中定义");
+            return false;
+        }
+        DpadAvcService.logStatic("运行模式 " + which + " -> " + v);
+        if (feature(ENERGY, "ENERGY_OPERATION_MODE_SET", v)) {
+            return true;
+        }
+        // 少数车型把写通道挂在设置域，兜底再试一次
+        return featureStrict("ENERGY_OPERATION_MODE_SET", v);
+    }
+
+    /**
+     * 保电模式：force=true 强制保电，false 智能保电。
+     *
+     * <p>走充电域的 SOC 保电开关：{@code SOC_SAVE_SWITCH_ON(2)} / {@code SOC_SAVE_SWITCH_OFF(1)}。
+     * 没有该 feature 的车型（纯电 / 老平台）返回 false，由调用方提示「本车不支持」。
+     */
+    static boolean socSave(boolean force) {
+        int v = constInt(CHARGING, Integer.MIN_VALUE,
+                force ? "SOC_SAVE_SWITCH_ON" : "SOC_SAVE_SWITCH_OFF");
+        if (v == Integer.MIN_VALUE) {
+            DpadAvcService.logStatic("SOC_SAVE_SWITCH 未在当前车机 SDK 中定义");
+            return false;
+        }
+        DpadAvcService.logStatic("保电模式 " + (force ? "强制" : "智能") + " -> " + v);
+        if (feature(CHARGING, "CHARGING_SOC_SAVE_SWITCH_SET", v)) {
+            return true;
+        }
+        return featureStrict("CHARGING_SOC_SAVE_SWITCH_SET", v);
+    }
+
     /** 能量回馈强度：true=标准，false=较大 */
     static boolean energyFeedback(boolean standard) {
         int v = constInt(SETTING, standard ? 1 : 2,
@@ -666,8 +734,8 @@ public final class BydCar {
      * @param name   feature 常量名，如 SET_CAR_CTRL_WINDOW
      */
     static boolean feature(String devCls, String name, int value) {
-        int id = constInt(FEATURE_IDS, -1, name);
-        if (id < 0) {
+        int id = featId(name, Integer.MIN_VALUE);
+        if (id == Integer.MIN_VALUE) {
             DpadAvcService.logStatic("feature " + name + " 未在当前车机 SDK 中定义");
             return done(false);
         }
@@ -736,12 +804,12 @@ public final class BydCar {
      * 常量不存在 / 设备缺失 / 抛异常都返回 false，依次试 设置 -> 车身 -> 能量 三个设备。
      */
     static boolean featureStrict(String name, int value) {
-        int id = constInt(FEATURE_IDS, -1, name);
-        if (id < 0) {
+        int id = featId(name, Integer.MIN_VALUE);
+        if (id == Integer.MIN_VALUE) {
             DpadAvcService.logStatic("车控 " + name + " 不在本车 BYDAutoFeatureIds 里");
             return false;
         }
-        String[] devices = {SETTING, BODY, ENERGY};
+        String[] devices = {SETTING, BODY, ENERGY, CHARGING};
         for (String cls : devices) {
             Object dev = device(cls);
             if (dev == null) {

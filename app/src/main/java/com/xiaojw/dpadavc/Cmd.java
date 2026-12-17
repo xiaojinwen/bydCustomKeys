@@ -175,6 +175,31 @@ public final class Cmd {
         }
     }
 
+    /**
+     * 整车运行模式：成功才播报，失败给 toast。
+     * 之前是「先播报后执行」，SDK 没有该 feature 时会喊完却什么都没变，用户分不清是没生效还是没执行。
+     */
+    private static boolean switchMode(Context ctx, String which, String label) {
+        boolean ok = BydCar.operationMode(which);
+        if (ok) {
+            say(ctx, label);
+        } else {
+            DpadAvcService.toast("切换" + label + "失败：本车不支持 " + which + " 模式");
+        }
+        return ok;
+    }
+
+    /** 保电模式：true=强制保电，false=智能保电 */
+    private static boolean switchSave(Context ctx, boolean force) {
+        boolean ok = BydCar.socSave(force);
+        if (ok) {
+            say(ctx, force ? "强制保电" : "智能保电");
+        } else {
+            DpadAvcService.toast("切换" + (force ? "强制" : "智能") + "保电失败：本车无保电开关");
+        }
+        return ok;
+    }
+
     private static boolean withArg(Context ctx, String head, String arg, int depth) {
         String h = norm(head);
         if ("启动应用".equals(h) || "启动".equals(h)) {
@@ -502,19 +527,19 @@ public final class Cmd {
             return BydCar.featureByName("氛围灯亮度", 0);
         }
         if ("运动模式".equals(s) || "SPORT模式".equals(s)) {
-            boolean ok = BydCar.featureByName("运行模式", 1);
-            say(ctx, "运动模式");
-            return ok;
+            return switchMode(ctx, "SPORT", "运动模式");
         }
         if ("经济模式".equals(s) || "ECO模式".equals(s)) {
-            boolean ok = BydCar.featureByName("运行模式", 2);
-            say(ctx, "经济模式");
-            return ok;
+            return switchMode(ctx, "ECONOMY", "经济模式");
         }
         if ("正常模式".equals(s) || "舒适模式".equals(s)) {
-            boolean ok = BydCar.featureByName("运行模式", 0);
-            say(ctx, "舒适模式");
-            return ok;
+            return switchMode(ctx, "NORMAL", "舒适模式");
+        }
+        if ("强制保电".equals(s)) {
+            return switchSave(ctx, true);
+        }
+        if ("智能保电".equals(s)) {
+            return switchSave(ctx, false);
         }
         if ("最大回馈".equals(s) || "较大回馈".equals(s)) {
             boolean ok = BydCar.energyFeedback(false);

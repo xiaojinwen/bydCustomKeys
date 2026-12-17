@@ -1,0 +1,18 @@
+# 模块脚本必须 LF：CRLF 会让 Magisk 的 sh 执行失败（刷入异常 / 开机不自启）
+*.sh            text eol=lf
+*.prop          text eol=lf
+*.md            text eol=lf
+*.py            text eol=lf
+*.kt            text eol=lf
+*.java          text eol=lf
+*.kts           text eol=lf
+*.xml           text eol=lf
+*.json          text eol=lf
+module/META-INF/**  text eol=lf
+
+# 二进制不要碰
+*.apk   binary
+*.jar   binary
+*.so    binary
+*.png   binary
+*.dex   binary

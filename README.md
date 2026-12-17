@@ -44,9 +44,25 @@ JAVA_HOME="C:/Users/23123/.jdks/jbr-21.0.11" ./gradlew.bat :app:assembleDebug
 
 ## 打包 Magisk 模块
 
-1. 构建出 `DpadAvc.apk`；
-2. 复制到 `module/system/priv-app/bydCustomKeys/bydCustomKeys.apk`（重命名为 `bydCustomKeys.apk`）；
-3. 将 `module/` 目录内容（module.prop、脚本、META-INF、system）打成 zip，即 Magisk 模块包。
+**不要用右键「压缩到 zip」**：Windows 压缩工具 / git autocrlf 会把 `.sh`、`update-binary`
+写成 CRLF，Magisk 用 sh 执行时会因为行尾 `\r` 直接失败，表现就是「刷入异常」或「刷完开机不自启」。
+
+用仓库自带脚本（强制 LF 并自检）：
+
+```bash
+python tools/pack_module.py
+```
+
+产物：`../dpadavc-按键助手-vX.Y.Z.zip`（默认落在仓库上一级目录）。
+
+脚本做的事：
+1. 检查 `module/system/priv-app/bydCustomKeys/bydCustomKeys.apk` 存在；
+2. 遍历 `module/`，文本文件统一转 LF，脚本给 0755、其余 0644；
+3. 打 zip 后再读一遍校验：必需文件齐全、文本无 `\r`、`updater-script` 内容为 `#MAGISK`。
+
+手工流程（等价）：构建 `DpadAvc.apk` → 重命名为 `bydCustomKeys.apk` 放进 `module/system/priv-app/bydCustomKeys/` → 用上面的脚本打包。
+
+`.gitattributes` 已把 `*.sh` / `*.prop` / `META-INF/**` 固定为 `eol=lf`，避免换行被改回去。
 
 安装后配置入口：应用抽屉「方向盘按键助手」，或无障碍设置里的齿轮。
 
