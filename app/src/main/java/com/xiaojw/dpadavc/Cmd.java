@@ -513,12 +513,15 @@ public final class Cmd {
             return true;
         }
 
-        // 车控（私有 feature 通道，真车是否响应取决于车型，界面标「实验」）
+        // 车控（私有 feature 通道，真车是否响应取决于车型）
+        // 「一键开窗 / 一键关窗」原先是写 SET_CAR_CTRL_WINDOW 百分比，真车无响应，
+        // 已从指令库移除；这里保留同名别名并改走车身域离散档位（1 全开 / 2 关闭），
+        // 老配置继续能用，新配置请用「车控·车窗」里的 全部车窗:全开/关。
         if ("一键开窗".equals(s) || "开车窗".equals(s)) {
-            return BydCar.featureByName("车窗", 100);
+            return BydCar.windowAll(1);
         }
         if ("一键关窗".equals(s) || "关车窗".equals(s)) {
-            return BydCar.featureByName("车窗", 0);
+            return BydCar.windowAll(2);
         }
         if ("打开天窗".equals(s)) {
             return BydCar.featureByName("天窗", 100);

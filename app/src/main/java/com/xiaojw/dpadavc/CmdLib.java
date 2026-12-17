@@ -112,8 +112,6 @@ public final class CmdLib {
                 true, K_SWITCH, null, 0, 0, 0, 0, ""));
 
         final String P = "车控·动作";
-        no(P, "一键开窗", "四门车窗降到最低（实验）", true);
-        no(P, "一键关窗", "四门车窗全部关闭（实验）", true);
         no(P, "打开天窗", "天窗开到最大（实验）", true);
         no(P, "关闭天窗", "关闭天窗（实验）", true);
         no(P, "天窗透气", "天窗开一条缝（实验）", true);
