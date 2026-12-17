@@ -341,6 +341,21 @@ public final class Cmd {
     /** 车控:名称=值 —— 开关类取「开/关」，其余按数字下发；未知名称返回 false 交给后续解析 */
     private static boolean carControl(String name, String val) {
         boolean on = isOn(val);
+        // 运行模式的值是 SDK 常量 1=经济 / 2=运动 / 3=正常，不是常见的 0/1/2。
+        // 这里既接受文字（经济/运动/正常），也接受数字直填，避免手写指令踩到跨车型差异。
+        if ("运行模式".equals(name)) {
+            String v = val == null ? "" : val.trim();
+            if ("经济".equals(v) || "ECO".equalsIgnoreCase(v)) {
+                return BydCar.operationMode("ECONOMY");
+            }
+            if ("运动".equals(v) || "SPORT".equalsIgnoreCase(v)) {
+                return BydCar.operationMode("SPORT");
+            }
+            if ("正常".equals(v) || "舒适".equals(v) || "NORMAL".equalsIgnoreCase(v)) {
+                return BydCar.operationMode("NORMAL");
+            }
+            return BydCar.featureByName("运行模式", num(val, 1));
+        }
         if (BydCar.hasFeatureAlias(name)) {
             return BydCar.featureByName(name, num(val, on ? 100 : 0));
         }
