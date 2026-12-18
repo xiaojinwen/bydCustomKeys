@@ -21,8 +21,8 @@ android {
         applicationId = "com.xiaojw.bydCustomKeys"
         minSdk = 26
         targetSdk = 33
-        versionCode = 63
-        versionName = "3.3.23"
+        versionCode = 64
+        versionName = "3.3.24"
     }
 
     signingConfigs {

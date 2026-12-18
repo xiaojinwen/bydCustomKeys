@@ -361,13 +361,9 @@ public final class Cmd {
                 return ok;
             }
         }
-        if ("LED亮度".equals(h) || "节目".equals(h) || "节目组".equals(h)) {
-            return notSupported(h);
-        }
-        if ("MQTT".equals(h) || "音效".equals(h) || "车模型".equals(h) || "车模".equals(h)
-                || "D档车模".equals(h) || "重置局域网".equals(h)) {
-            return notSupported(h);
-        }
+        // LED 屏（节目/节目组/LED亮度）、车外语音与车外音效、MQTT、车模、壁纸/聊天室这类
+        // 都是迪粉桌面自己的生态（依赖它的 di_sp 提权服务和资源包），本模块不做，
+        // 也不再假装「已知但不支持」——直接当未知指令，省得用户以为差一步就能用。
         return false;
     }
 
