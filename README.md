@@ -66,6 +66,26 @@ python tools/pack_module.py
 
 安装后配置入口：应用抽屉「方向盘按键助手」，或无障碍设置里的齿轮。
 
+## 开发工具（先采事实，再改代码）
+
+三个脚本，各管一环，都在 `tools/`：
+
+| 脚本 | 在哪跑 | 作用 |
+|---|---|---|
+| `tools/probe.sh` | 开发机（需要 adb） | 一条命令把 `car_probe.sh` 推到车机、以 root 执行，报告存 `probe_report.txt` |
+| `tools/car_probe.sh` | 车机（root，纯 sh） | 采集事实：系统版本、语音引擎 dex 里的白名单字符串、无障碍与心跳、模块脚本换行、`ttsrelay.log`、su 授权、最近引擎日志 |
+| `tools/verify_apk.py` | 开发机（Python） | 出包前自检：版本三处一致、zip 结构/LF、dex 里关键类与关键字符串、manifest 权限与组件 |
+
+固定流程：
+
+1. **动手前** `bash tools/probe.sh` —— 用报告核对假设（TTS 白名单进程名、无障碍是否真 BOUND、模块脚本版本），不要凭记忆改；
+2. 改代码 → 构建 → `python tools/pack_module.py`；
+3. **出包后** `python tools/verify_apk.py` —— 确认新类/新字符串真的进了 dex（防「编译过但没进包」）；
+4. 装车后再 `bash tools/probe.sh`，对比 `denied_count` / `hb` / `ttsrelay.log` 是否变化。
+
+`car_probe.sh` 会现场扫描 `BydAutoVoiceTTS` 的 `classes.dex` 里有没有那三个白名单进程名，
+所以哪怕 ROM 升级把 `com.example.testdemo2` 删了，探针也会先发现。
+
 ## 注意
 
 - 升级包名变更（如从 `com.xiaojw.dpadavc` 迁到 `com.xiaojw.bydCustomKeys`）后，旧配置目录会成孤儿，新包首启为全新配置，需用配置导入恢复。

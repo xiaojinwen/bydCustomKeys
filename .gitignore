@@ -17,6 +17,9 @@ module/system/priv-app/bydCustomKeys/bydCustomKeys.apk
 /t_*.sh
 /tap.py
 
+# 探针跑出来的车机报告（本地留档即可，不入库）
+probe_report.txt
+
 # IDE
 .idea/
 *.iml
