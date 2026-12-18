@@ -6,89 +6,160 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.Message;
+import android.os.Messenger;
 import android.os.Parcel;
 
 /**
- * 小迪 TTS 直连通道。
+ * 小迪 TTS 通道（主进程侧）。
  *
- * 为什么不能直接用 TextToSpeech：
- *  - 车机上声明标准 TTS_SERVICE 的是 com.byd.autovoice.MyTextToSpeechService，
- *    但它的 speak() 里有包名白名单（只放 com.huawei.maps.car.app / com.huawei.hibaic.adshmiic），
- *    其它包一律返回 -1 且不合成 —— 这就是"调小迪 TTS 没反应"的根因；
- *  - 真正的讯飞语音引擎在 com.byd.autovoice.tts，只暴露私有 AIDL（com.byd.autovoice.action.tts），
- *    没有声明 android.intent.action.TTS_SERVICE，框架根本看不见它。
+ * <p>FusionUI-13 实测结论（反编译 BydAutoVoiceTTS v15.3.31 / com.byd.autovoice.tts）：
+ * <ol>
+ *   <li><b>包名白名单</b>：{@code BydTtsEngineImpl.hasPermission()} 硬编码只放
+ *       {@code com.byd.launchermap} / {@code com.example.testdemo2} / {@code com.byd.autovoice}，
+ *       且比对的是 <b>进程名</b>（遍历 getRunningAppProcesses 取 processName）。
+ *       普通包名调进来直接「当前应用没有权限===」返回 false。</li>
+ *   <li><b>事务码</b>：BydTtsEngine 的 AIDL 按声明顺序是
+ *       {@code j=1, k=2, m=3, s=4, w=5, y=6}，开始播报的 {@code s(String, Bundle)} 是 <b>4</b>。
+ *       旧代码用 3（那是 {@code m(String)}，只读一个字符串），把空串当文本发过去，引擎当然不响。</li>
+ * </ol>
  *
- * 这里走私有 AIDL：bindService → TtsEngineManager.u(ttsSource) 拿到 BydTtsEngine →
- * s(text, Bundle{ttsText,...})。方法名被混淆，事务码按 onTransact 的 packed-switch 定死：
- *   TtsEngineManager: 1 = u(String), 2 = p()
- *   BydTtsEngine:     1 = k(String,Listener) 2 = w(String,Listener) 3 = s(String,Bundle)
- *                     4 = y(String) 5 = m(String) 6 = j(String,Bundle)
- * 失败一律静默降级到系统 TTS，不影响按键流程。
+ * <p>所以这里改走 {@link TtsRelay}：它在 {@code com.example.testdemo2} 这个进程名里连引擎，
+ * 天然通过白名单；主进程通过 Messenger 把要念的文字丢过去。
+ * relay 不可用时再退回本进程直连（事务码已修正），两条路都记日志。
  */
 final class BydTts {
 
     private static final String PKG = "com.byd.autovoice.tts";
     private static final String ACTION = "com.byd.autovoice.action.tts";
-    private static final String DESC_MGR = "com.byd.autovoice.service.tts.TtsEngineManager";
+    private static final String DESC_MGR_REAL = "com.byd.autovoice.service.tts.TtsEngineManager";
     private static final String DESC_ENGINE = "com.byd.autovoice.service.tts.BydTtsEngine";
-    /** 事务码：BydTtsEngine.s(String, Bundle) = 开始播报 */
-    private static final int TX_START_TTS = 3;
-    /** 事务码：TtsEngineManager.u(String) = 取引擎 */
+    /** TtsEngineManager.u(String) 取引擎 */
     private static final int TX_GET_ENGINE = 1;
+    /** BydTtsEngine.s(String, Bundle) 开始播报 —— 注意是 4，不是 3 */
+    private static final int TX_START_TTS = 4;
     private static final String SOURCE = "dpadavc";
 
+    /** relay 的 Messenger（跨进程） */
+    private static volatile Messenger relay;
+    private static volatile boolean relayTried;
+    private static String relayState = "idle";
+
+    /** 兜底直连用 */
     private static volatile IBinder engine;
-    private static volatile boolean bound;
+    private static volatile boolean directBound;
     private static volatile long lastFailAt;
-    private static String connState = "idle";
 
     private BydTts() {
     }
 
-    /** 是否已拿到引擎（可用才走私有通道） */
+    /** relay 或直连任意一条通就算可用（界面显示用） */
     static boolean ready() {
-        return engine != null && engine.isBinderAlive();
+        return relay != null || (engine != null && engine.isBinderAlive());
     }
 
     static String state() {
-        return connState + (engine != null ? " (engine ok)" : "");
+        StringBuilder sb = new StringBuilder("relay=").append(relayState);
+        if (engine != null) {
+            sb.append(" / direct=engine ok");
+        }
+        return sb.toString();
     }
 
-    /** 只在服务起来时调一次；连不上就算了，后面走系统 TTS */
+    /** 服务起来时预热：先把 relay 进程拉起来，它自己去连 TTS */
     static synchronized void ensureBound(Context ctx) {
-        if (bound || ctx == null) {
+        if (relayTried || ctx == null) {
             return;
         }
-        bound = true;
+        relayTried = true;
+        try {
+            Intent it = new Intent(ctx, TtsRelay.class);
+            boolean ok = ctx.bindService(it, relayConn, Context.BIND_AUTO_CREATE);
+            relayState = ok ? "binding" : "bind refused";
+            DpadAvcService.logStatic("BydTts relay bind -> " + relayState);
+        } catch (Throwable t) {
+            relayState = "bind failed";
+            DpadAvcService.logStatic("BydTts relay bind failed: " + t);
+        }
+    }
+
+    private static final ServiceConnection relayConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            relay = new Messenger(service);
+            relayState = "connected";
+            DpadAvcService.logStatic("BydTts relay connected");
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            relay = null;
+            // 允许下次播报自动重连（relay 进程被系统回收后不该永久沉默）
+            relayTried = false;
+            relayState = "disconnected";
+            DpadAvcService.logStatic("BydTts relay disconnected");
+        }
+    };
+
+    /**
+     * 让小迪念一句话。
+     *
+     * @return true 表示已经交给语音通道；false 表示两条路都不通，调用方该降级
+     */
+    static boolean speak(Context ctx, String text) {
+        if (text == null || text.length() == 0) {
+            return false;
+        }
+        ensureBound(ctx);
+        Messenger m = relay;
+        if (m != null) {
+            try {
+                Message msg = Message.obtain(null, TtsRelay.MSG_SPEAK);
+                Bundle box = new Bundle();
+                box.putString("text", text);
+                msg.setData(box);
+                m.send(msg);
+                DpadAvcService.logStatic("BydTts relay speak -> " + text);
+                return true;
+            } catch (Throwable t) {
+                relay = null;
+                relayState = "send failed";
+                DpadAvcService.logStatic("BydTts relay send failed: " + t);
+            }
+        }
+        return speakDirect(ctx, text);
+    }
+
+    // ---------------- 兜底：本进程直连（白名单可能拦，但不影响其它路径） ----------------
+
+    private static synchronized void bindDirect(Context ctx) {
+        if (directBound) {
+            return;
+        }
+        directBound = true;
         try {
             Intent it = new Intent(ACTION);
             it.setPackage(PKG);
-            boolean ok = ctx.bindService(it, conn, Context.BIND_AUTO_CREATE);
-            connState = ok ? "binding" : "bind refused";
-            DpadAvcService.logStatic("BydTts bind -> " + connState);
+            ctx.bindService(it, directConn, Context.BIND_AUTO_CREATE);
         } catch (Throwable t) {
-            connState = "bind failed: " + t;
-            DpadAvcService.logStatic("BydTts bind failed: " + t);
+            DpadAvcService.logStatic("BydTts direct bind failed: " + t);
         }
     }
 
-    private static final ServiceConnection conn = new ServiceConnection() {
+    private static final ServiceConnection directConn = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             Parcel data = Parcel.obtain();
             Parcel reply = Parcel.obtain();
             try {
-                data.writeInterfaceToken(DESC_MGR);
+                data.writeInterfaceToken(DESC_MGR_REAL);
                 data.writeString(SOURCE);
                 service.transact(TX_GET_ENGINE, data, reply, 0);
                 reply.readException();
-                IBinder eng = reply.readStrongBinder();
-                engine = eng;
-                connState = eng == null ? "engine null" : "connected";
-                DpadAvcService.logStatic("BydTts connected, engine=" + (eng != null));
+                engine = reply.readStrongBinder();
+                DpadAvcService.logStatic("BydTts direct engine=" + (engine != null));
             } catch (Throwable t) {
-                connState = "handshake failed: " + t;
-                DpadAvcService.logStatic("BydTts handshake failed: " + t);
+                DpadAvcService.logStatic("BydTts direct handshake failed: " + t);
             } finally {
                 data.recycle();
                 reply.recycle();
@@ -98,26 +169,15 @@ final class BydTts {
         @Override
         public void onServiceDisconnected(ComponentName name) {
             engine = null;
-            connState = "disconnected";
-            DpadAvcService.logStatic("BydTts disconnected");
         }
     };
 
-    /**
-     * 让小迪念一句话。
-     *
-     * @return true 表示已经交给语音引擎（没有异常）；false 表示这条路不通，调用方该降级
-     */
-    static boolean speak(Context ctx, String text) {
-        if (text == null || text.length() == 0) {
-            return false;
-        }
-        ensureBound(ctx);
+    private static boolean speakDirect(Context ctx, String text) {
+        bindDirect(ctx);
         IBinder e = engine;
         if (e == null) {
             return false;
         }
-        // 连续失败时歇一会儿，别每次按键都去撞一次异常
         if (System.currentTimeMillis() - lastFailAt < 5000) {
             return false;
         }
@@ -125,7 +185,7 @@ final class BydTts {
         Parcel reply = Parcel.obtain();
         try {
             data.writeInterfaceToken(DESC_ENGINE);
-            data.writeString(""); // s() 的第一个参数服务端没用到
+            data.writeString("");
             Bundle b = new Bundle();
             b.putString("pkgName", ctx.getPackageName());
             b.putString("ttsText", text);
@@ -134,11 +194,11 @@ final class BydTts {
             data.writeBundle(b);
             e.transact(TX_START_TTS, data, reply, 0);
             reply.readException();
-            DpadAvcService.logStatic("BydTts speak -> " + text);
+            DpadAvcService.logStatic("BydTts direct speak -> " + text);
             return true;
         } catch (Throwable t) {
             lastFailAt = System.currentTimeMillis();
-            DpadAvcService.logStatic("BydTts speak failed: " + t);
+            DpadAvcService.logStatic("BydTts direct speak failed: " + t);
             return false;
         } finally {
             data.recycle();

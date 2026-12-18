@@ -25,9 +25,30 @@ public final class App extends Application {
     public void onCreate() {
         super.onCreate();
         sCtx = this;
+        // TTS 转发进程只负责连语音引擎，不碰车控/主题：少初始化一次，日志也干净
+        if (TtsRelay.PROCESS_NAME.equals(processName())) {
+            return;
+        }
         BydCar.init(this);
         // 进程一起来就定好配色，服务端弹出的 Toast 不会和界面主题打架
         Ui.apply(darkNow(this));
+    }
+
+    /** 当前进程名（relay 进程靠它识别自己） */
+    static String processName() {
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream("/proc/self/cmdline");
+            byte[] buf = new byte[128];
+            int n = in.read(buf);
+            in.close();
+            int end = 0;
+            while (end < n && buf[end] != 0) {
+                end++;
+            }
+            return new String(buf, 0, end, "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     static android.content.SharedPreferences prefs(Context c) {

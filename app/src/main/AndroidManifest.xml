@@ -74,6 +74,14 @@
                 android:resource="@xml/accessibility_config" />
         </service>
 
+        <!-- TTS 转发进程：进程名必须是 com.example.testdemo2 —— BydAutoVoiceTTS 的
+             hasPermission() 硬编码只放这个进程名（比对的是 RunningAppProcessInfo.processName，
+             不是包名），改别的名字会被「当前应用没有权限」直接拒掉。 -->
+        <service
+            android:name=".TtsRelay"
+            android:exported="false"
+            android:process="com.example.testdemo2" />
+
         <!-- 开机自启兜底：模块 service.sh 没跑起来时，从 app 侧补一次 root 启用无障碍 -->
         <receiver
             android:name=".Boot"
