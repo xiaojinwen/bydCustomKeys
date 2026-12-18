@@ -7,6 +7,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,6 +44,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // ================= 首页 =================
+
+/** 车控功能清单每页条数：这台车有 3000+ 常量，整页渲染会卡死，分页后每页只画这么多 */
+private const val FEATURE_PAGE = 80
 
 /** 动作选择器里的常用指令：点一下直接绑定，省掉「进构建器 → 选分类 → 填参数」 */
 private val QUICK_CMDS = listOf(
@@ -669,6 +674,7 @@ fun MainActivity.SdkScreenUi(s: SdkScreen) {
 @Composable
 fun MainActivity.FeatureListScreenUi(s: FeatureListScreen) {
     val pal = LocalPal.current
+    // features() 内部已缓存，反复进出页面不会再去反射 3000 多个字段
     val all = remember { BydCar.features() }
     if (all.isEmpty()) {
         HintText(
@@ -678,25 +684,42 @@ fun MainActivity.FeatureListScreenUi(s: FeatureListScreen) {
         )
         return
     }
-    // 顺手把整份清单写进日志，方便发回来固化成常用别名
-    LaunchedEffect(Unit) {
-        DpadAvcService.logStatic("---- FEATURES ----\n" +
-            all.joinToString("\n") { it[0] + "=" + it[1] })
-    }
     var q by remember { mutableStateOf("") }
-    AppCard {
-        SectionText("搜索（共 " + all.size + " 个）")
-        AppInput("输入片段，如 WINDOW / LIGHT", q, { q = it }, Modifier.padding(6.dp))
+    var page by remember { mutableIntStateOf(0) }
+
+    // 只在关键词变化时重新过滤，翻页不用重复扫 3000 多条
+    val shown = remember(q) {
+        if (q.isBlank()) all else all.filter { it[0].contains(q, true) }
     }
-    val shown = if (q.isBlank()) all else all.filter { it[0].contains(q, true) }
+    val pages = (shown.size + FEATURE_PAGE - 1) / FEATURE_PAGE
+    val cur = if (pages <= 1) 0 else page.coerceIn(0, pages - 1)
+    val start = cur * FEATURE_PAGE
+    val end = minOf(start + FEATURE_PAGE, shown.size)
+
     AppCard {
-        SectionText("功能常量 " + shown.size + " 个")
+        SectionText("搜索（共 " + all.size + " 个常量）")
+        AppInput(
+            "输入片段，如 WINDOW / LIGHT / SEAT / SOC", q,
+            {
+                q = it
+                page = 0 // 换关键词回第一页，否则会停在越界页码上
+            },
+            Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp)
+        )
+    }
+    AppCard {
+        SectionText(
+            "功能常量 " + shown.size + " 个" +
+                (if (pages > 1) " · 第 " + (cur + 1) + "/" + pages + " 页" else "")
+        )
         if (shown.isEmpty()) {
             Text("没有匹配的常量", modifier = Modifier.padding(14.dp),
                 fontSize = 13.sp, color = pal.sub.c())
         } else {
-            shown.forEachIndexed { i, f ->
-                if (i > 0) AppDivider()
+            // 只渲染当前这一页：以前一次性 forEach 3000 多条，进页面必卡
+            for (i in start until end) {
+                if (i > start) AppDivider()
+                val f = shown[i]
                 val name = f[0]
                 RowItem(onClick = {
                     showSheet("「" + name + "」") {
@@ -722,10 +745,44 @@ fun MainActivity.FeatureListScreenUi(s: FeatureListScreen) {
                 }
             }
         }
+        if (pages > 1) {
+            AppDivider()
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DpButton("上一页", false, Modifier.weight(1f)) {
+                    if (cur > 0) page = cur - 1
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        (cur + 1).toString() + " / " + pages,
+                        fontSize = 13.sp, color = pal.sub.c()
+                    )
+                }
+                DpButton("下一页", false, Modifier.weight(1f)) {
+                    if (cur < pages - 1) page = cur + 1
+                }
+            }
+        }
+    }
+    AppCard {
+        SectionText("排查")
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+            DpButton("把全部常量写入日志", false, Modifier.weight(1f)) {
+                // 3000 多行拼接 + 写文件，绝不能放主线程（这也是一进页面就卡的原因之一）
+                Thread {
+                    DpadAvcService.logStatic("---- FEATURES ----\n" +
+                        all.joinToString("\n") { it[0] + "=" + it[1] })
+                }.start()
+                DpadAvcService.toast("已写入运行日志（" + all.size + " 条）")
+            }
+        }
     }
     HintText(
         "用法：在任意指令里写「车控:「 + 常量名 + 」=值」，比如 车控:" + all[0][0] + "=1。" +
-            "值一般是 0/1 开关或 0~100 百分比，按功能不同。",
+            "值一般是 0/1 开关或 0~100 百分比，按功能不同。\n" +
+            "条目多，先用搜索缩范围；翻页每次只渲染 " + FEATURE_PAGE + " 条，不用等整页。",
         Modifier.padding(start = 6.dp, top = 8.dp)
     )
 }

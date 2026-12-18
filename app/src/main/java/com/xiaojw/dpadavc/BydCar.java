@@ -900,6 +900,10 @@ public final class BydCar {
      * 「车控功能清单」页用它把"这台车还能控什么"直接摆出来，不用靠猜常量名。
      */
     static List<String[]> features() {
+        List<String[]> cached = FEAT_CACHE;
+        if (cached != null) {
+            return cached;
+        }
         List<String[]> out = new ArrayList<String[]>();
         try {
             Class<?> c = Class.forName(FEATURE_IDS);
@@ -921,8 +925,15 @@ public final class BydCar {
                 return a[0].compareTo(b[0]);
             }
         });
+        FEAT_CACHE = out;
         return out;
     }
+
+    /**
+     * 功能常量清单缓存。这台车有 3000+ 个字段，反射一遍几十毫秒，
+     * 以前每次进「车控功能清单」页都重跑一次，配合整页渲染就是卡顿的来源。
+     */
+    private static volatile List<String[]> FEAT_CACHE;
 
     /**
      * 严格版 feature 写入（给「车控:常量名=值」用）：
