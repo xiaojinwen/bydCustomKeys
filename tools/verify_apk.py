@@ -32,6 +32,8 @@ MUST_CLASSES = [
     "Lcom/xiaojw/dpadavc/AcMode$1;",     # 空调模式定时器
     "Lcom/xiaojw/dpadavc/BydCar;",
     "Lcom/xiaojw/dpadavc/DpadAvcService;",
+    "Lcom/xiaojw/dpadavc/CarProbe;",     # App 内车机探针
+    "Lcom/xiaojw/dpadavc/ProbeScreen;",  # 探针页
 ]
 
 # 必须存在的字符串（dex 字符串池）
@@ -60,6 +62,10 @@ MUST_STRINGS = [
     "上一页",
     "下一页",
     "把全部常量写入日志",
+    # App 内探针
+    "车机探针",
+    "dex_bytes",
+    "dpadavc-probe.txt",
 ]
 
 # manifest 里必须出现的（按 UTF-8 / UTF-16LE 两种编码都找一遍）

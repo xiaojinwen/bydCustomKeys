@@ -76,6 +76,9 @@ python tools/pack_module.py
 | `tools/car_probe.sh` | 车机（root，纯 sh） | 采集事实：系统版本、语音引擎 dex 里的白名单字符串、无障碍与心跳、模块脚本换行、`ttsrelay.log`、su 授权、最近引擎日志 |
 | `tools/verify_apk.py` | 开发机（Python） | 出包前自检：版本三处一致、zip 结构/LF、dex 里关键类与关键字符串、manifest 权限与组件 |
 
+App 内同款：**设置 → 工具 → 车机探针**（`CarProbe.java` + `ProbeScreen`），不用 adb 也能采集，
+结果可复制或存 `Download/dpadavc-probe.txt`。
+
 固定流程：
 
 1. **动手前** `bash tools/probe.sh` —— 用报告核对假设（TTS 白名单进程名、无障碍是否真 BOUND、模块脚本版本），不要凭记忆改；

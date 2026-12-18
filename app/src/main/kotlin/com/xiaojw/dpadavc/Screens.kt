@@ -40,6 +40,8 @@ import kotlin.math.abs
 import java.io.RandomAccessFile
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -435,6 +437,8 @@ private fun MainActivity.ToolsCard() {
         AppDivider()
         NavRow("车控功能清单", "这台车能写的全部功能常量，点一下可试执行") { push(FeatureListScreen()) }
         AppDivider()
+        NavRow("车机探针", "采集系统/语音白名单/无障碍/模块/TTS 日志，可复制或存 Download") { push(ProbeScreen()) }
+        AppDivider()
         NavRow("配置备份与恢复", "导出 / 导入 .json，换车重装都不丢") { push(BackupScreen()) }
         AppDivider()
         NavRow("清空所有映射", "恢复默认（方向键切 360 视角）") {
@@ -668,6 +672,66 @@ fun MainActivity.SdkScreenUi(s: SdkScreen) {
     HintText(
         "结果已同时写入运行日志。把日志发回即可按你的车型补齐车控指令。",
         Modifier.padding(start = 6.dp, top = 10.dp)
+    )
+}
+
+@Composable
+fun MainActivity.ProbeScreenUi(s: ProbeScreen) {
+    val pal = LocalPal.current
+    var txt by remember { mutableStateOf("采集里…") }
+    var seq by remember { mutableIntStateOf(0) }
+
+    // 读白名单 dex + 若干 su 命令，放后台线程，别卡 UI
+    LaunchedEffect(seq) {
+        txt = "采集中（读白名单 dex 和 su 大概 1~2 秒）…"
+        txt = try {
+            withContext(Dispatchers.IO) { CarProbe.collect(this@ProbeScreenUi) }
+        } catch (t: Throwable) {
+            "采集失败：$t"
+        }
+    }
+
+    AppCard {
+        SectionText("操作")
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+            DpButton("重新采集", true, Modifier.weight(1f)) { seq++ }
+        }
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+            DpButton("复制", false, Modifier.weight(1f)) {
+                copyText("车机探针", txt)
+                DpadAvcService.toast("已复制探针报告")
+            }
+            DpButton("存到 Download", false, Modifier.weight(1f).padding(start = 10.dp)) {
+                try {
+                    val dir = android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOWNLOADS
+                    )
+                    if (!dir.exists()) dir.mkdirs()
+                    java.io.File(dir, "dpadavc-probe.txt").writeText(txt, Charsets.UTF_8)
+                    DpadAvcService.toast("已保存到 Download/dpadavc-probe.txt")
+                } catch (t: Throwable) {
+                    DpadAvcService.toast("保存失败：$t")
+                }
+            }
+        }
+    }
+
+    AppCard {
+        SectionText("结果")
+        SelectionContainer {
+            Text(
+                txt,
+                modifier = Modifier.padding(12.dp),
+                fontSize = 11.sp, lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                color = pal.sub.c()
+            )
+        }
+    }
+    HintText(
+        "报告里是排查要依赖的事实：系统版本、语音引擎白名单是否还在、无障碍是否真连上、" +
+            "模块脚本有没有被 CRLF 污染、TTS 转发日志与引擎侧报错。有异常直接把这段发回。",
+        Modifier.padding(start = 6.dp, top = 8.dp)
     )
 }
 

@@ -922,6 +922,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             is LogScreen -> LogScreenUi(s)
             is SdkScreen -> SdkScreenUi(s)
             is FeatureListScreen -> FeatureListScreenUi(s)
+            is ProbeScreen -> ProbeScreenUi(s)
             is TapPickScreen -> TapPickScreenUi(s)
             is KeyEditScreen -> KeyEditScreenUi(s)
             is ActionPickerScreen -> ActionPickerUi(s)
@@ -983,6 +984,11 @@ class SdkScreen : Screen() {
 
 class FeatureListScreen : Screen() {
     override val title = "车控功能清单"
+}
+
+/** 车机探针：App 内版的 tools/car_probe.sh */
+class ProbeScreen : Screen() {
+    override val title = "车机探针"
 }
 
 /** 触摸取点：点屏幕选坐标，也可以分别填 X / Y */
