@@ -11,7 +11,7 @@
 用法：
   python tools/pack_module.py [--apk 路径]
 默认读取 module/system/priv-app/bydCustomKeys/bydCustomKeys.apk，
-输出到仓库上一级目录（E:/car/dpadavc-按键助手-vX.Y.Z.zip）。
+输出到仓库 dist/ 目录（dist/dpadavc-按键助手-vX.Y.Z.zip）。
 """
 import os
 import sys
@@ -21,8 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MOD = os.path.join(ROOT, "module")
 APK_REL = os.path.join("system", "priv-app", "bydCustomKeys", "bydCustomKeys.apk")
-# 产物放到仓库上一级（E:/car），和之前手工出的包放在一起，方便找
-OUT_DIR = os.path.dirname(os.path.dirname(ROOT))
+# 产物放到仓库内 dist/，随项目一起管理
+OUT_DIR = os.path.join(ROOT, "dist")
 
 # 需要按文本处理（转 LF）的文件
 TEXT_EXT = {".sh", ".prop"}
@@ -54,6 +54,7 @@ def iter_files():
 
 def main():
     version = read_prop("version")
+    os.makedirs(OUT_DIR, exist_ok=True)
     out = os.path.join(OUT_DIR, "dpadavc-按键助手-%s.zip" % version)
 
     apk = os.path.join(MOD, APK_REL)

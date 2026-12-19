@@ -3,7 +3,7 @@
 """出包前自检：确认「写的代码真的进了包」，而不是编译通过就以为没事。
 
 用法：
-    python tools/verify_apk.py              # 自动找仓库上一级最新的 dpadavc-*.zip
+    python tools/verify_apk.py              # 自动找 dist/ 里最新的 dpadavc-*.zip
     python tools/verify_apk.py 某某.zip
 
 检查项：
@@ -23,7 +23,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-OUT_DIR = os.path.dirname(os.path.dirname(ROOT))  # 与 pack_module.py 一致：产物落在 E:/car
+OUT_DIR = os.path.join(ROOT, "dist")  # 与 pack_module.py 一致：产物落在仓库 dist/
 
 # 必须存在的类（descriptor）
 MUST_CLASSES = [

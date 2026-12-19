@@ -53,7 +53,7 @@ JAVA_HOME="C:/Users/23123/.jdks/jbr-21.0.11" ./gradlew.bat :app:assembleDebug
 python tools/pack_module.py
 ```
 
-产物：`../dpadavc-按键助手-vX.Y.Z.zip`（默认落在仓库上一级目录）。
+产物：`dist/dpadavc-按键助手-vX.Y.Z.zip`（默认落在仓库 `dist/` 目录）。
 
 脚本做的事：
 1. 检查 `module/system/priv-app/bydCustomKeys/bydCustomKeys.apk` 存在；
