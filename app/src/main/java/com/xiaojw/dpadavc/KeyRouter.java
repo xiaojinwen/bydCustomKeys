@@ -93,6 +93,12 @@ final class KeyRouter {
         }
 
         // 内置功能：中间键（出厂是静音）改成播放/暂停；该键配了动作时以配置优先
+        // 360 影像在屏时优先切 3D/2D —— 看全景时没人要播放暂停，切模式才是要按的
+        if (cfg.avcMid3d && (rule == null || !rule.claimed())
+                && isMidKey(code, cfg) && svc.isAvcVisibleNow()) {
+            return mid3d(e);
+        }
+
         if (cfg.midPlay && isMidKey(code, cfg) && (rule == null || !rule.claimed())) {
             return midPlay(e);
         }
@@ -321,6 +327,19 @@ final class KeyRouter {
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             Actions.mediaPlayPause();
             DpadAvcService.logStatic("key " + code + " 中间键 -> 播放/暂停");
+        }
+        return true;
+    }
+
+    /** 360 界面里的中间键 -> 2D / 3D 切换（按下即执行，抬起吞掉） */
+    private boolean mid3d(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            if (Avc3d.toggle()) {
+                DpadAvcService.logStatic("key " + code + " 360 中间键 -> 2D/3D 切换"
+                        + "（推测现在 " + Avc3d.modeLabel() + "）");
+                DpadAvcService.toast("360：切换 2D / 3D");
+            }
         }
         return true;
     }

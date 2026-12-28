@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import top.yukonga.miuix.kmp.basic.Switch
@@ -110,7 +113,7 @@ fun MainActivity.SettingsScreenUi(s: SettingsScreen) {
     }
     // 内置功能卡走参数化重组（不放 key 块里），保住 miuix 开关的过渡动画
     BuiltinCard(
-        cfg.avcDefault, cfg.midPlay, cfg.acKnob, cfg.speakOn, cfg.midKey
+        cfg.avcDefault, cfg.avcMid3d, cfg.midPlay, cfg.acKnob, cfg.speakOn, cfg.midKey
     )
     key(tick.intValue) {
         ToolsCard()
@@ -165,6 +168,7 @@ private fun MainActivity.accessibilityOn(): Boolean {
 @Composable
 private fun MainActivity.BuiltinCard(
     avcDefault: Boolean,
+    avcMid3d: Boolean,
     midPlay: Boolean,
     acKnob: Boolean,
     speakOn: Boolean,
@@ -181,6 +185,12 @@ private fun MainActivity.BuiltinCard(
             "影像界面里按方向盘上/下循环前视·后视，左/右直切左视·右视；关闭后这两个方向键完全还给系统",
             avcDefault
         ) { cfg.avcDefault = it; save() }
+        AppDivider()
+        SwitchRow(
+            "360 中间键切 3D / 2D",
+            "影像在屏时按方向盘中间键切换 3D 与 2D 视角；关闭后中间键在这个界面里仍是播放/暂停",
+            avcMid3d
+        ) { cfg.avcMid3d = it; save() }
         AppDivider()
         SwitchRow(
             "中间键改为播放/暂停",
@@ -359,12 +369,17 @@ fun MainActivity.PkgPickerUi(s: PkgPickerScreen) {
     val matched = if (q.isEmpty()) apps else apps.filter {
         it[0].lowercase().contains(q) || it[1].lowercase().contains(q)
     }
-    AppCard {
-        SectionText("选择生效应用（点行勾选，可多选）")
-        AppInput(
-            "搜索应用名或包名", query, { query = it },
-            Modifier.padding(start = 6.dp, end = 6.dp, bottom = 4.dp)
-        )
+    // 布局要点：搜索框固定在上，列表 weight(1f) 吃掉剩余高度（键盘弹出自动变矮、
+    // 内部滚动），底部按钮常驻。整页不要再套 verticalScroll，否则 weight 会失效、
+    // 键盘一弹列表就被顶到可视区外（就是「列表全折叠」的原因）。
+    Column(Modifier.fillMaxSize()) {
+        AppCard {
+            SectionText("选择生效应用（点行勾选，可多选）")
+            AppInput(
+                "搜索应用名或包名", query, { query = it },
+                Modifier.padding(start = 6.dp, end = 6.dp, bottom = 4.dp)
+            )
+        }
         if (matched.isEmpty()) {
             Text(
                 if (q.isEmpty()) "没有找到已安装应用" else "没有匹配「$query」的应用",
@@ -372,40 +387,47 @@ fun MainActivity.PkgPickerUi(s: PkgPickerScreen) {
                 fontSize = 13.sp, color = pal.muted.c()
             )
         } else {
-            matched.take(60).forEachIndexed { i, app ->
-                if (i > 0) AppDivider()
-                val on = s.sel.contains(app[1])
-                RowItem(onClick = {
-                    if (on) s.sel.remove(app[1]) else s.sel.add(app[1])
-                }) {
-                    Column(Modifier.weight(1f)) {
-                        Text(app[0], fontSize = 15.sp, color = pal.text.c())
-                        Text(app[1], fontSize = 12.sp, color = pal.muted.c())
+            AppCard(Modifier.weight(1f)) {
+                val shown = matched.take(60)
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    itemsIndexed(shown) { i, app ->
+                        if (i > 0) AppDivider()
+                        val on = s.sel.contains(app[1])
+                        RowItem(onClick = {
+                            if (on) s.sel.remove(app[1]) else s.sel.add(app[1])
+                        }) {
+                            Column(Modifier.weight(1f)) {
+                                Text(app[0], fontSize = 15.sp, color = pal.text.c())
+                                Text(app[1], fontSize = 12.sp, color = pal.muted.c())
+                            }
+                            Text(
+                                if (on) "✓" else "",
+                                fontSize = 18.sp, fontWeight = FontWeight.Bold, color = pal.ok.c()
+                            )
+                        }
                     }
-                    Text(
-                        if (on) "✓" else "",
-                        fontSize = 18.sp, fontWeight = FontWeight.Bold, color = pal.ok.c()
-                    )
+                    if (matched.size > 60) {
+                        item {
+                            Text(
+                                "还有 " + (matched.size - 60) + " 个，输入关键词缩小范围",
+                                modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 8.dp),
+                                fontSize = 12.sp, color = pal.muted.c()
+                            )
+                        }
+                    }
                 }
             }
-            if (matched.size > 60) {
-                Text(
-                    "还有 " + (matched.size - 60) + " 个，输入关键词缩小范围",
-                    modifier = Modifier.padding(start = 10.dp, top = 10.dp),
-                    fontSize = 12.sp, color = pal.muted.c()
-                )
-            }
         }
-    }
-    HintText(
-        "选中的应用在前台时按键才按配置执行，其他应用里保持系统原功能；一个都不选等同始终生效。",
-        Modifier.padding(start = 6.dp, top = 4.dp)
-    )
-    DpButton("完成（已选 " + s.sel.size + " 个）", true, Modifier.padding(top = 10.dp)) {
-        s.edit.draft.pkgs.clear()
-        s.edit.draft.pkgs.addAll(s.sel)
-        s.edit.draft.cond = KeyConfig.COND_PKG
-        pop()
+        HintText(
+            "选中的应用在前台时按键才按配置执行，其他应用里保持系统原功能；一个都不选等同始终生效。",
+            Modifier.padding(start = 6.dp, top = 2.dp)
+        )
+        DpButton("完成（已选 " + s.sel.size + " 个）", true, Modifier.padding(top = 6.dp)) {
+            s.edit.draft.pkgs.clear()
+            s.edit.draft.pkgs.addAll(s.sel)
+            s.edit.draft.cond = KeyConfig.COND_PKG
+            pop()
+        }
     }
 }
 
@@ -481,8 +503,9 @@ fun MainActivity.BackupScreenUi(s: BackupScreen) {
     AppCard {
         SectionText("说明")
         Text(
-            "备份文件把按键映射、手势指令串、内置功能开关和中间键一起打包成 .json。\n" +
-                "换车、重装、分享给别人，导入就能恢复。",
+            "备份文件把按键映射、手势指令串、命名指令集、内置功能开关和中间键一起打包成 .json。\n" +
+                "换车、重装、分享给别人，导入就能恢复（指令集从本版开始一并导出；" +
+                "导入更早版本的备份时只恢复按键，本机指令集保持不动）。",
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             fontSize = 13.sp, lineHeight = 19.sp, color = pal.sub.c()
         )
@@ -533,6 +556,8 @@ fun MainActivity.AddKeyScreenUi(s: AddKeyScreen) {
             }
         }
     }
+    // 选按钮的地方也能直接试：填键值或点常用键，立刻注入一次（不建配置）
+    KeyTriggerCard(cfg.midKey)
 }
 
 // ================= 学习 / 测试 / 日志 / SDK =================
@@ -1025,6 +1050,8 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
         return
     }
 
+    KeyTriggerCard(s.edit.draft.code)
+
     // 指令：能写成指令的一律走这里，配置界面不再重复摆一份
     AppCard {
         SectionText("指令")
@@ -1103,6 +1130,62 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
     }
 }
 
+/**
+ * 直接触发：不写配置、不动当前手势，填个按键号（或点常用键）立刻注入一次。
+ *
+ * <p>以前想知道「某个键号到底有没有用」只能先把它绑到手势上、再回车机上按一次，
+ * 反复来回。这里直接在现场试：注入走 root（su input keyevent），和正式动作同一条路径，
+ * 试通了再决定要不要绑。
+ */
+@Composable
+private fun MainActivity.KeyTriggerCard(defaultCode: Int) {
+    var keyText by remember { mutableStateOf(if (defaultCode > 0) defaultCode.toString() else "") }
+    AppCard {
+        SectionText("直接触发（不保存，立刻试一下）")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 6.dp, top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f)) {
+                AppInput("按键号，如 24 / 291 / 288", keyText, { keyText = it })
+            }
+            DpButton("触发", false, Modifier.padding(start = 8.dp)) {
+                val code = keyText.trim().toIntOrNull() ?: 0
+                if (code > 0) {
+                    Actions.run(this@KeyTriggerCard, "key:$code", code)
+                    DpadAvcService.toast("已注入键值 " + code + "（" + Keys.nameOf(code) + "）")
+                } else {
+                    DpadAvcService.toast("先填按键号，比如 24")
+                }
+            }
+        }
+        Text(
+            "常用键值（点一下立刻注入，不用先绑定）",
+            modifier = Modifier.padding(start = 14.dp, top = 8.dp),
+            fontSize = 12.sp, color = LocalPal.current.sub.c()
+        )
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Keys.presets().forEachIndexed { i, c ->
+                val code = c.toInt()
+                DpChip(
+                    Keys.nameOf(code), false,
+                    if (i == 0) Modifier else Modifier.padding(start = 8.dp)
+                ) {
+                    keyText = code.toString()
+                    Actions.run(this@KeyTriggerCard, "key:$code", code)
+                    DpadAvcService.toast("已注入键值 " + code + "（" + Keys.nameOf(code) + "）")
+                }
+            }
+        }
+    }
+}
+
 // ================= 视角 / 全局动作 =================
 
 @Composable
@@ -1155,6 +1238,20 @@ fun MainActivity.InputScreenUi(s: InputScreen) {
     DpButton("确定", true, Modifier.padding(top = 12.dp)) {
         val v = s.text.trim()
         if (v.isNotEmpty()) applyAction(s.edit, s.gesture, s.prefix + v)
+    }
+    // 「先执行一次」：注入按键 / 视角码 / 广播 / 指令都能当场试，不写进配置
+    if (s.prefix == "key:" || s.prefix == "avc:" || s.prefix == "bc:"
+        || s.prefix == "cmd:" || s.prefix == "g:" || s.prefix == "url:"
+    ) {
+        DpButton("先执行一次（不保存）", false, Modifier.padding(top = 10.dp)) {
+            val v = s.text.trim()
+            if (v.isEmpty()) {
+                DpadAvcService.toast("先填内容")
+            } else {
+                Actions.run(this@InputScreenUi, s.prefix + v, 0)
+                DpadAvcService.toast("已执行 " + s.prefix + v)
+            }
+        }
     }
 }
 

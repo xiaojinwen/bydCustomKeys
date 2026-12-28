@@ -162,6 +162,46 @@ public final class BydCar {
     }
 
     /**
+     * BYD 设备方法的返回值约定：{@code >= 0} 成功，负数（0x8000_000x）是错误码
+     * （-2147482645 非法值、-2147482648 不支持/无权限/未下发）。
+     */
+    private static boolean rcOk(Integer rc) {
+        return rc != null && rc.intValue() >= 0;
+    }
+
+    /**
+     * 调用设备自己的 {@code int xxx(int)} 方法并返回错误码。
+     *
+     * <p>比通用 feature 写口可靠：SDK 的设备方法里带参数校验和「对外常量 -> 总线取值」
+     * 的重映射（例如 {@code setOperationMode} 会把 ECONOMY 1 发成 2），照着常量名硬写
+     * feature 会得到相反的模式。
+     *
+     * @return 方法返回值；方法不存在 / 签名不符 / 抛异常返回 null
+     */
+    private static Integer invokeIntMethod(Object dev, String name, int value) {
+        if (dev == null) {
+            return null;
+        }
+        Method m = find(dev.getClass(), name, 1);
+        if (m == null) {
+            return null;
+        }
+        Class<?>[] pt = m.getParameterTypes();
+        if (pt[0] != int.class && pt[0] != Integer.class) {
+            return null;
+        }
+        try {
+            Object r = m.invoke(dev, Integer.valueOf(value));
+            DpadAvcService.logStatic("byd " + m.getDeclaringClass().getSimpleName()
+                    + "." + name + "(" + value + ") -> " + r);
+            return Integer.valueOf(toInt(r));
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("byd " + name + "(" + value + ") failed: " + cause(t));
+            return null;
+        }
+    }
+
+    /**
      * 空调类 set 接口返回 AC_COMMAND_*（成功=0，其余是 INVALID_VALUE / TIMEOUT / BUSY / FAILED）。
      * 以前只要不抛异常就算成功，车机明确拒绝也会被记成"已执行"，所以单独判一下返回值。
      */
@@ -588,9 +628,22 @@ public final class BydCar {
 
     // ---------------- 车辆设置（BYDAutoSettingDevice 的官方 set 接口） ----------------
 
-    /** 所有 setXxx(int value) 形如 setXxx(int)：值多为 SET_ON / SET_OFF */
+    /**
+     * 设置域官方 {@code setXxx(int value)}：值多为 SET_ON / SET_OFF。
+     *
+     * <p>以前只要方法不抛异常就算成功，车机用 0x8000_000x 明确拒绝（没授权限、
+     * 值越界、这台车没有该通道）时会「喊完成功其实没动」，这里按返回值判。
+     */
     private static boolean setInt(String method, int value) {
-        return done(call(SETTING, new Object[]{Integer.valueOf(value)}, method));
+        Integer rc = invoke(SETTING, new Object[]{Integer.valueOf(value)}, method);
+        if (rc == null) {
+            return false;
+        }
+        if (rc.intValue() < 0) {
+            DpadAvcService.logStatic("设置域 " + method + "(" + value + ") 被拒绝: " + rc);
+            return false;
+        }
+        return true;
     }
 
     private static boolean setOnOff(String method, boolean on) {
@@ -619,6 +672,13 @@ public final class BydCar {
             return false;
         }
         DpadAvcService.logStatic("运行模式 " + which + " -> " + v);
+        // 优先走设备方法 setOperationMode(int)：它内部把「对外常量」重映射成总线取值
+        // （ECONOMY 1->2、SPORT 2->3、NORMAL 3->1）。直接写 ENERGY_OPERATION_MODE_SET
+        // 用的是对外常量，等于把经济和运动对调、正常发成经济。
+        Object dev = device(ENERGY);
+        if (rcOk(invokeIntMethod(dev, "setOperationMode", v))) {
+            return true;
+        }
         if (feature(ENERGY, "ENERGY_OPERATION_MODE_SET", v)) {
             return true;
         }
@@ -630,20 +690,51 @@ public final class BydCar {
      * 保电模式：force=true 强制保电，false 智能保电。
      *
      * <p>走充电域的 SOC 保电开关：{@code SOC_SAVE_SWITCH_ON(2)} / {@code SOC_SAVE_SWITCH_OFF(1)}。
+     * 优先调 {@code BYDAutoChargingDevice.setSocSaveSwitch(int)}（Di3.0 上就有），
+     * 老固件没有该方法时退回 feature 写口。
      * 没有该 feature 的车型（纯电 / 老平台）返回 false，由调用方提示「本车不支持」。
      */
     static boolean socSave(boolean force) {
-        int v = constInt(CHARGING, Integer.MIN_VALUE,
+        int v = constInt(CHARGING, force ? 2 : 1,
                 force ? "SOC_SAVE_SWITCH_ON" : "SOC_SAVE_SWITCH_OFF");
-        if (v == Integer.MIN_VALUE) {
-            DpadAvcService.logStatic("SOC_SAVE_SWITCH 未在当前车机 SDK 中定义");
+        DpadAvcService.logStatic("保电模式 " + (force ? "强制" : "智能") + " -> " + v);
+        Object dev = device(CHARGING);
+        if (dev == null) {
+            hintOnce();
             return false;
         }
-        DpadAvcService.logStatic("保电模式 " + (force ? "强制" : "智能") + " -> " + v);
-        if (feature(CHARGING, "CHARGING_SOC_SAVE_SWITCH_SET", v)) {
+        Integer rc = invokeIntMethod(dev, "setSocSaveSwitch", v);
+        if (rcOk(rc)) {
             return true;
         }
-        return featureStrict("CHARGING_SOC_SAVE_SWITCH_SET", v);
+        if (rc == null) {
+            // 老固件没这个方法，走通用开关注入
+            return feature(CHARGING, "CHARGING_SOC_SAVE_SWITCH_SET", v)
+                    || featureStrict("CHARGING_SOC_SAVE_SWITCH_SET", v);
+        }
+        return false;
+    }
+
+    /**
+     * 当前保电状态：2 = 强制保电，1 = 智能保电，0 = 读不到 / 本车不支持。
+     * 「切换保电」类指令靠它决定往哪边翻。
+     */
+    static int socSaveState() {
+        Object dev = device(CHARGING);
+        if (dev == null) {
+            return 0;
+        }
+        Method m = find(dev.getClass(), "getSocSaveSwitch", 0);
+        if (m == null) {
+            return 0;
+        }
+        try {
+            int v = toInt(m.invoke(dev));
+            DpadAvcService.logStatic("当前保电状态 = " + v);
+            return v;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     // ---------------- 舒适域（对标迪粉桌面的车控指令） ----------------
@@ -855,6 +946,13 @@ public final class BydCar {
      * 这是官方 SDK 的内部通用写口，featureId 常量名由 {@link #FEATURE_IDS} 反射读取，
      * 因此不用硬编码数值，跨车型沿用 SDK 自己的映射。
      *
+     * <p>坑（Di3.0 13.1.22 实测）：{@code AbsBYDAutoDevice.set(int[], BYDAutoEventValue)}
+     * 在 featureIds 长度为 1 时只认<b>单值</b>字段 —— 依次看 {@code intValue}、
+     * {@code doubleValue}、{@code bufferDataValue}，都不满足就返回 -2147482648
+     * (0x8000_0008) 并且**根本不下发**。老代码只填了 {@code intArrayValue}，
+     * 于是所有走这里的车控（保电、运行模式、氛围灯、尾门……）都是「日志说成功、
+     * 车上没反应」。这里改成优先填 {@code intValue}，并按返回值判成败。
+     *
      * @param devCls 设备类，车身用 BODY，其余多走 SETTING
      * @param name   feature 常量名，如 SET_CAR_CTRL_WINDOW
      */
@@ -862,23 +960,38 @@ public final class BydCar {
         int id = featId(name, Integer.MIN_VALUE);
         if (id == Integer.MIN_VALUE) {
             DpadAvcService.logStatic("feature " + name + " 未在当前车机 SDK 中定义");
-            return done(false);
+            return false;
         }
         Object dev = device(devCls);
         if (dev == null) {
-            return done(false);
+            hintOnce();
+            return false;
         }
         try {
             Class<?> evCls = Class.forName(EVENT_VALUE);
             Object ev = evCls.newInstance();
-            evCls.getField("intArrayValue").set(ev, new int[]{value});
+            boolean scalar = true;
+            try {
+                evCls.getField("intValue").setInt(ev, value);
+            } catch (Throwable noField) {
+                // 极老固件的 BYDAutoEventValue 没有 intValue，退回数组字段
+                evCls.getField("intArrayValue").set(ev, new int[]{value});
+                scalar = false;
+            }
             Method m = dev.getClass().getMethod("set", int[].class, evCls);
             Object r = m.invoke(dev, new int[]{id}, ev);
-            DpadAvcService.logStatic("feature " + name + "(" + id + ")=" + value + " -> " + r);
-            return true;
+            int rc = toInt(r);
+            DpadAvcService.logStatic("feature " + name + "(" + id + ")=" + value
+                    + " via " + simple(devCls) + (scalar ? "" : " [array]") + " -> " + rc);
+            if (rc >= 0) {
+                return true;
+            }
+            DpadAvcService.logStatic("feature " + name + " 被拒绝 rc=" + rc
+                    + "（-2147482648=不支持/无权限，-2147482645=值非法）");
+            return false;
         } catch (Throwable t) {
             DpadAvcService.logStatic("feature " + name + " failed: " + cause(t));
-            return done(false);
+            return false;
         }
     }
 
@@ -945,7 +1058,7 @@ public final class BydCar {
             DpadAvcService.logStatic("车控 " + name + " 不在本车 BYDAutoFeatureIds 里");
             return false;
         }
-        String[] devices = {SETTING, BODY, ENERGY, CHARGING, AC, LIGHT, INSTRUMENT, ENGINE};
+        String[] devices = {CHARGING, SETTING, BODY, ENERGY, AC, LIGHT, INSTRUMENT, ENGINE};
         for (String cls : devices) {
             Object dev = device(cls);
             if (dev == null) {
@@ -954,12 +1067,19 @@ public final class BydCar {
             try {
                 Class<?> evCls = Class.forName(EVENT_VALUE);
                 Object ev = evCls.newInstance();
-                evCls.getField("intArrayValue").set(ev, new int[]{value});
+                try {
+                    evCls.getField("intValue").setInt(ev, value);
+                } catch (Throwable noField) {
+                    evCls.getField("intArrayValue").set(ev, new int[]{value});
+                }
                 Method m = dev.getClass().getMethod("set", int[].class, evCls);
                 Object r = m.invoke(dev, new int[]{id}, ev);
+                int rc = toInt(r);
                 DpadAvcService.logStatic("车控 " + name + "(" + id + ")=" + value
-                        + " via " + simple(cls) + " -> " + r);
-                return true;
+                        + " via " + simple(cls) + " -> " + rc);
+                if (rc >= 0) {
+                    return true;
+                }
             } catch (Throwable t) {
                 DpadAvcService.logStatic("车控 " + name + " via " + simple(cls) + " 失败: " + cause(t));
             }

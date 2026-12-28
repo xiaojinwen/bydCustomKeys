@@ -127,6 +127,13 @@ public final class Cmd {
                 return;
             }
         }
+        // 指令库里有、但没执行成功（车机拒绝 / 本车没这个通道）：不能报「未知指令」，
+        // 用户会以为自己打错字了。这类失败现在会被如实报出来（返回值不再一律为 true）。
+        if (CmdLib.known(s)) {
+            DpadAvcService.logStatic("cmd known but not executed: " + s);
+            DpadAvcService.toast("车机没执行这条指令：" + s + "（本车可能不支持该车控通道）");
+            return;
+        }
         DpadAvcService.logStatic("cmd unknown: " + s);
         DpadAvcService.toast("未知指令：" + s);
     }
@@ -167,6 +174,14 @@ public final class Cmd {
     }
 
     // ---------------- 带参数指令 ----------------
+
+    /** 指令里的停顿（多步视角切换离不开它） */
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (Throwable ignored) {
+        }
+    }
 
     /** 状态类指令执行后按开关播报结果（车机系统 TTS，DiLink 上即小迪语音引擎） */
     private static void say(Context ctx, String text) {
@@ -576,16 +591,25 @@ public final class Cmd {
             Actions.run(ctx, "avccycle:rear", 0);
             return true;
         }
+        if ("3D切换".equals(s) || "2D3D切换".equals(s) || "切换3D".equals(s)
+                || "360切3D".equals(s) || "切换2D".equals(s)) {
+            // AVC 原生的双向开关码 3016：按一次翻一次，不用先判断当前在哪种模式
+            Avc3d.toggle();
+            return true;
+        }
         if ("安全环顾".equals(s)) {
-            // 进 3D 后逐个视角切换，形成绕车一周
-            CmdRun.avc(3012);
-            for (int code : new int[]{3013, 3014, 3015, 3004, 3002, 3003, 3001}) {
-                try {
-                    Thread.sleep(600);
-                } catch (Throwable ignored) {
-                }
+            // 先发 3016 确保真的进了 3D：2D 状态下直接发 3012 会被 AVC 的规则表丢掉，
+            // 那样「环顾」就只剩最后几步在动。绕完再 3016 回 2D，最后落到前视 2D。
+            CmdRun.avc(3016);
+            sleep(700);
+            for (int code : new int[]{3012, 3013, 3014, 3015}) {
+                sleep(650);
                 CmdRun.avc(code);
             }
+            sleep(650);
+            CmdRun.avc(3016);
+            sleep(650);
+            CmdRun.avc(3001);
             return true;
         }
 
@@ -634,6 +658,11 @@ public final class Cmd {
         }
         if ("智能保电".equals(s)) {
             return switchSave(ctx, false);
+        }
+        if ("切换保电".equals(s) || "保电切换".equals(s)) {
+            // 读得到当前状态（2 强制 / 1 智能）就翻到另一边；读不到按「切强制」处理
+            int socState = BydCar.socSaveState();
+            return switchSave(ctx, socState != 2);
         }
         if ("最大回馈".equals(s) || "较大回馈".equals(s)) {
             boolean ok = BydCar.energyFeedback(false);

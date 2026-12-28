@@ -134,11 +134,15 @@ public final class Keys {
             new View2(3006, "前广角"),
             new View2(3007, "后广角"),
             new View2(3008, "右侧边缘"),
-            new View2(3005, "左前 3D"),
-            new View2(3012, "3D 前"),
-            new View2(3013, "3D 后"),
-            new View2(3014, "3D 左后"),
-            new View2(3015, "3D 右后"),
+            // 3005 不是「左前 3D」：AVC 里是 KEYCODE_UI_180，前后视角对翻
+            new View2(3005, "前后对翻 180°"),
+            // 3012~3015 只在「当前已经在 3D 体系」时有效，2D 状态下发过去会被丢弃
+            new View2(3012, "3D 前（需在 3D 模式）"),
+            new View2(3013, "3D 后（需在 3D 模式）"),
+            new View2(3014, "3D 左后（需在 3D 模式）"),
+            new View2(3015, "3D 右后（需在 3D 模式）"),
+            // 双向开关：按一次翻一次，不依赖当前在哪边
+            new View2(3016, "2D ⇄ 3D 切换（开关）"),
     };
 
     public static List<View2> views() {

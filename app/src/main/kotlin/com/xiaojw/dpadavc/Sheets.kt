@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,37 +77,42 @@ fun MainActivity.DialogHost() {
             Modifier
                 .fillMaxSize()
                 .background(pal.scrim.c())
+                // IME 留白放在最外层：先缩可用区域，再按缩完的高度算弹窗上限。
+                // 以前是在弹窗 Column 里算 0.82×整屏高、又叠一层 imePadding，
+                // 键盘一弹内容区只剩「0.82H − 键盘高」，搜索列表被压成一两行。
+                .imePadding()
                 .clickable { closeSheet() },
             contentAlignment = Alignment.Center
         ) {
-            val maxH = LocalConfiguration.current.screenHeightDp.dp * 0.82f
-            Column(
-                Modifier
-                    .widthIn(max = 920.dp)
-                    .fillMaxWidth(0.92f)
-                    .heightIn(max = maxH)
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(pal.card.c())
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { }
-                    .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 6.dp)
-            ) {
-                SectionText(spec.title)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val maxH = maxHeight * 0.9f
                 Column(
                     Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 4.dp, end = 4.dp, bottom = 6.dp)
+                        .widthIn(max = 920.dp)
+                        .fillMaxWidth(0.92f)
+                        .heightIn(max = maxH)
+                        .navigationBarsPadding()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(pal.card.c())
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { }
+                        .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 6.dp)
                 ) {
-                    spec.content(this)
-                }
-                AppDivider()
-                DpButton(spec.cancel, false, Modifier.padding(top = 10.dp), textColor = pal.sub) {
-                    closeSheet()
+                    SectionText(spec.title)
+                    Column(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 4.dp, end = 4.dp, bottom = 6.dp)
+                    ) {
+                        spec.content(this)
+                    }
+                    AppDivider()
+                    DpButton(spec.cancel, false, Modifier.padding(top = 10.dp), textColor = pal.sub) {
+                        closeSheet()
+                    }
                 }
             }
         }

@@ -126,4 +126,69 @@ public final class CmdBook {
         }
         return null;
     }
+
+    // ---------------- 备份导出 / 导入 ----------------
+    // 以前导出的备份只带按键映射，指令集留在本机 cmdsets.json 里，
+    // 换车/重装后那些「指令集:名字」全变成「指令集不存在」。这几个方法给备份用。
+
+    /** 把本机指令集转成 [{name, body}] 数组（导出用） */
+    public static org.json.JSONArray toJsonArray(Context c) {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (Set s : load(c)) {
+            if (s.name == null || s.name.length() == 0) {
+                continue;
+            }
+            try {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("name", s.name);
+                o.put("body", s.body == null ? "" : s.body);
+                arr.put(o);
+            } catch (Throwable ignored) {
+            }
+        }
+        return arr;
+    }
+
+    /** 解析备份里的指令集数组；坏条目跳过，不抛 */
+    public static List<Set> parseJsonArray(org.json.JSONArray arr) {
+        List<Set> out = new ArrayList<Set>();
+        if (arr == null) {
+            return out;
+        }
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String name = o.optString("name", "").trim();
+            if (name.length() == 0 || name.length() > 80) {
+                continue;
+            }
+            String body = o.optString("body", "");
+            if (body.length() > KeyConfig.MAX_ACTION) {
+                body = body.substring(0, KeyConfig.MAX_ACTION);
+            }
+            out.add(new Set(name, body));
+        }
+        return out;
+    }
+
+    /** 合并：同名指令集用 incoming 覆盖，其余保留 */
+    public static List<Set> merge(List<Set> base, List<Set> incoming) {
+        List<Set> out = new ArrayList<Set>(base);
+        for (Set s : incoming) {
+            boolean replaced = false;
+            for (int i = 0; i < out.size(); i++) {
+                if (out.get(i).name.equals(s.name)) {
+                    out.set(i, s);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
 }

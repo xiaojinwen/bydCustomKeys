@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -361,7 +362,10 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             if (!dir.exists()) dir.mkdirs()
             File(dir, fallbackFile).writeText(json, Charsets.UTF_8)
             uiLog("config exported to Download/$fallbackFile")
-            DpadAvcService.toast("已导出到 Download/$fallbackFile")
+            DpadAvcService.toast(
+                "已导出到 Download/$fallbackFile（" + cfg.rules.size + " 个按键、"
+                    + CmdBook.load(this).size + " 个指令集）"
+            )
         } catch (t: Throwable) {
             uiLog("config export failed: $t")
             DpadAvcService.toast("导出失败：$t")
@@ -442,7 +446,10 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
                     it.flush()
                 }
                 uiLog("config exported via SAF, keys=" + cfg.rules.size)
-                DpadAvcService.toast("已导出 " + cfg.rules.size + " 个按键")
+                DpadAvcService.toast(
+                    "已导出 " + cfg.rules.size + " 个按键、"
+                        + CmdBook.load(this).size + " 个指令集"
+                )
             } catch (t: Throwable) {
                 DpadAvcService.toast("导出失败：$t")
             }
@@ -472,9 +479,11 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         val sb = StringBuilder()
         sb.append("文件里有 ").append(im.count).append(" 个按键")
         if (im.skipped > 0) sb.append("，另外 ").append(im.skipped).append(" 条无效已忽略")
+        if (im.cmdSets.isNotEmpty()) sb.append("、").append(im.cmdSets.size).append(" 个指令集")
         sb.append("。\n格式 v").append(im.schema)
         if (im.appVersion.isNotEmpty()) sb.append("，导出自 v").append(im.appVersion)
-        sb.append("。\n当前配置有 ").append(cfg.rules.size).append(" 个按键。")
+        sb.append("。\n当前配置有 ").append(cfg.rules.size).append(" 个按键、")
+            .append(CmdBook.load(this).size).append(" 个指令集。")
         if (im.warn.isNotEmpty()) sb.append("\n").append(im.warn).append("。")
         sb.append("\n\n两种导入方式：替换会连开关一起改成文件里的设置；合并只补按键，开关保持不动。")
         showSheet("导入配置") {
@@ -508,9 +517,18 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             cfg.mergeFrom(im.cfg)
         }
         KeyConfig.save(this, cfg)
+        // 指令集也要落盘：替换=整表换成文件里的；合并=同名覆盖、其余保留；
+        // 老备份没带指令集时（cmdSets 为空）一律不动本机指令集。
+        if (im.cmdSets.isNotEmpty()) {
+            val sets = if (replace) im.cmdSets else CmdBook.merge(CmdBook.load(this), im.cmdSets)
+            CmdBook.save(this, sets)
+        }
         uiLog("config imported (replace=$replace), $before -> " + cfg.rules.size + " keys, schema v" + im.schema)
         if (replace) {
-            DpadAvcService.toast("已替换为 " + cfg.rules.size + " 个按键")
+            DpadAvcService.toast(
+                "已替换为 " + cfg.rules.size + " 个按键、"
+                    + CmdBook.load(this).size + " 个指令集"
+            )
         } else {
             val now = cfg.rules.size
             DpadAvcService.toast(
@@ -900,13 +918,27 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             onDispose { s.scrollY = sc.value }
         }
         val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(sc)
-                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp + navPad)
-        ) {
-            ScreenBody(s)
+        if (s.scrollPage) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(sc)
+                    .imePadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp + navPad)
+            ) {
+                ScreenBody(s)
+            }
+        } else {
+            // 自带长列表的页面（选应用）：不能套 verticalScroll —— 外层无限高约束会让
+            // LazyColumn 的 weight 失效，键盘一弹列表就被顶到屏幕外/压成一条缝。
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp + navPad)
+            ) {
+                ScreenBody(s)
+            }
         }
     }
 
@@ -949,6 +981,12 @@ class SheetSpec(
 
 open class Screen {
     open val title: String = "按键助手"
+    /**
+     * true=宿主给整页套 verticalScroll（普通表单页）。
+     * 页面自己有 LazyColumn / 需要占满剩余高度时置 false，否则列表高度约束会失效，
+     * 软键盘弹出后列表被压成一条缝。
+     */
+    open val scrollPage: Boolean = true
     var scrollY: Int = 0
 }
 
@@ -1027,6 +1065,7 @@ class GlobalPickerScreen(val edit: KeyEditScreen, val gesture: Int) : Screen() {
 /** 生效应用多选页：从已安装应用里挑「指定应用生效」的名单 */
 class PkgPickerScreen(val edit: KeyEditScreen) : Screen() {
     override val title = "生效应用"
+    override val scrollPage = false
     val sel = mutableStateListOf<String>()
 
     init {

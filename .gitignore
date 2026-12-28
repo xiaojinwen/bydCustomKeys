@@ -27,3 +27,6 @@ probe_report.txt
 .idea/
 *.iml
 .kotlin/
+
+# build log (gradlew output redirect)
+build.log

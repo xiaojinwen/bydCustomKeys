@@ -23,8 +23,13 @@ public final class KeyConfig {
     /** 仅在指定应用前台时生效，应用列表见 Rule.pkgs */
     public static final String COND_PKG = "pkg";
 
-    /** 配置格式版本。导入时用它挡住「来自更新版本模块」的文件 */
-    public static final int API = 5;
+    /**
+     * 配置格式版本。导入时用它挡住「来自更新版本模块」的文件。
+     *
+     * <p>v6：备份文件新增 {@code cmdsets}（命名指令集），修掉「导出备份不含指令集、
+     * 换车后指令集全变不存在」的问题。v6 之前的文件照旧能导入。
+     */
+    public static final int API = 6;
     /** 导出文件的格式标识，防止把别的 App 的 json 当配置导入 */
     public static final String FORMAT = "dpadavc-keys";
 
@@ -36,6 +41,11 @@ public final class KeyConfig {
 
     /** 内置功能：360 影像界面里用方向键切视角（不需要任何配置，可关闭） */
     public boolean avcDefault = true;
+    /**
+     * 内置功能：360 影像界面里，方向盘中间键切 2D / 3D 模式（可关闭）。
+     * 关掉后中间键回到「播放/暂停」（midPlay 打开时）。
+     */
+    public boolean avcMid3d = true;
     /** 内置功能：空调界面里用方向键调温度/风量（不需要任何配置，可关闭） */
     public boolean acKnob = true;
     /** 执行后语音播报调节/切换结果（走车机系统 TTS，即小迪语音引擎；默认关） */
@@ -201,6 +211,7 @@ public final class KeyConfig {
             root.put("doubleMs", doubleMs);
             root.put("longMs", longMs);
             root.put("avcDefault", avcDefault);
+            root.put("avcMid3d", avcMid3d);
             root.put("acKnob", acKnob);
             root.put("speakOn", speakOn);
             root.put("midPlay", midPlay);
@@ -243,7 +254,7 @@ public final class KeyConfig {
     }
 
     /** 动作串上限：手改文件时塞进超长内容会让日志和界面都很难看 */
-    private static final int MAX_ACTION = 4000;
+    static final int MAX_ACTION = 4000;
 
     private static String act(String s) {
         if (s == null) {
@@ -263,6 +274,7 @@ public final class KeyConfig {
         cfg.longMs = clamp(root.optInt("longMs", 460), 200, 2000);
         // 老版本没有这三个字段，缺省即「内置功能全开」，与 v2.6 行为一致
         cfg.avcDefault = root.optBoolean("avcDefault", true);
+        cfg.avcMid3d = root.optBoolean("avcMid3d", true);
         cfg.acKnob = root.optBoolean("acKnob", true);
         cfg.speakOn = root.optBoolean("speakOn", false);
         cfg.midPlay = root.optBoolean("midPlay", true);
@@ -335,6 +347,11 @@ public final class KeyConfig {
             root.put("exportedAt", new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
                     java.util.Locale.US).format(new java.util.Date()));
             root.put("keyCount", cfg.rules.size());
+            // 指令集必须一起打包：备份里只有「指令集:名字」指针、没有指令集本体的话，
+            // 换车/重装导入后每条引用都会变成「指令集不存在」。
+            JSONArray sets = CmdBook.toJsonArray(c);
+            root.put("cmdsets", sets);
+            root.put("cmdSetCount", sets.length());
             root.put("config", cfg.toJsonObject());
         } catch (Throwable t) {
             DpadAvcService.logStatic("export json failed: " + t);
@@ -345,6 +362,8 @@ public final class KeyConfig {
     /** 导入结果：ok() 为假时只看 error；warn 非空表示能导但要让用户知道 */
     public static final class Imported {
         public final KeyConfig cfg = new KeyConfig();
+        /** 备份里带的命名指令集（v6+）；老文件为空 */
+        public final List<CmdBook.Set> cmdSets = new ArrayList<CmdBook.Set>();
         public int schema;
         public int count;
         public int skipped;
@@ -369,6 +388,7 @@ public final class KeyConfig {
 
         JSONObject body;
         int schema;
+        boolean hasSets = false;
         if (FORMAT.equals(root.optString("format", ""))) {
             JSONObject inner = root.optJSONObject("config");
             if (inner == null) {
@@ -380,6 +400,11 @@ public final class KeyConfig {
             schema = root.optInt("schema", 0);
             if (schema <= 0) {
                 schema = body.optInt("version", API);
+            }
+            // v6 起备份里带指令集；老文件没有这个字段，导入后按「本机指令集不动」处理
+            if (root.has("cmdsets")) {
+                hasSets = true;
+                r.cmdSets.addAll(CmdBook.parseJsonArray(root.optJSONArray("cmdsets")));
             }
         } else if (root.optJSONArray("keys") != null) {
             // 直接从 /data 里拷出来的 keys.json，老用户会这么干
@@ -411,9 +436,14 @@ public final class KeyConfig {
         }
         r.count = stat[0];
         r.skipped = stat[1];
-        if (r.count == 0 && r.skipped == 0) {
+        if (r.count == 0 && r.skipped == 0 && r.cmdSets.isEmpty()) {
             r.error = "文件里一条按键配置也没有";
             return r;
+        }
+        if (!hasSets) {
+            String extra = "这个备份不含指令集（来自更早的版本），导入只会恢复按键；"
+                    + "指令集保持本机现状。";
+            r.warn = r.warn.length() == 0 ? extra : (r.warn + "；" + extra);
         }
         return r;
     }
