@@ -971,6 +971,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             is LogScreen -> LogScreenUi(s)
             is SdkScreen -> SdkScreenUi(s)
             is CarTestScreen -> CarTestUi(s)
+            is KeyTriggerScreen -> KeyTriggerUi(s)
             is FeatureListScreen -> FeatureListScreenUi(s)
             is ProbeScreen -> ProbeScreenUi(s)
             is TapPickScreen -> TapPickScreenUi(s)
@@ -1046,6 +1047,10 @@ class SdkScreen : Screen() {
 
 class CarTestScreen : Screen() {
     override val title = "通道验证"
+}
+
+class KeyTriggerScreen : Screen() {
+    override val title = "按键注入"
 }
 
 class FeatureListScreen : Screen() {

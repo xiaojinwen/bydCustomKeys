@@ -461,6 +461,11 @@ private fun MainActivity.ToolsCard() {
             "每个车控点一下就执行并回读：天窗/遮阳帘/座椅/氛围灯/后备箱/锁车/保电/陡坡缓降/360…"
         ) { push(CarTestScreen()) }
         AppDivider()
+        NavRow(
+            "按键注入（独立工具）",
+            "填键值或用常用键立刻注入一次，验证某个键值在这台车上有没有用；不写配置"
+        ) { push(KeyTriggerScreen()) }
+        AppDivider()
         NavRow("车控功能清单", "这台车能写的全部功能常量，点一下可试执行") { push(FeatureListScreen()) }
         AppDivider()
         NavRow("车机探针", "采集系统/语音白名单/无障碍/模块/TTS 日志，可复制或存 Download") { push(ProbeScreen()) }
@@ -560,8 +565,6 @@ fun MainActivity.AddKeyScreenUi(s: AddKeyScreen) {
             }
         }
     }
-    // 选按钮的地方也能直接试：填键值或点常用键，立刻注入一次（不建配置）
-    KeyTriggerCard(cfg.midKey)
 }
 
 // ================= 学习 / 测试 / 日志 / SDK =================
@@ -1223,8 +1226,6 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
         return
     }
 
-    KeyTriggerCard(s.edit.draft.code)
-
     // 指令：能写成指令的一律走这里，配置界面不再重复摆一份
     AppCard {
         SectionText("指令")
@@ -1303,18 +1304,36 @@ fun MainActivity.ActionPickerUi(s: ActionPickerScreen) {
     }
 }
 
+// ================= 按键注入（独立页） =================
+
 /**
- * 直接触发：不写配置、不动当前手势，填个按键号（或点常用键）立刻注入一次。
+ * 按键注入：**独立页**，不属于按键映射流程。
  *
- * <p>以前想知道「某个键号到底有没有用」只能先把它绑到手势上、再回车机上按一次，
- * 反复来回。这里直接在现场试：注入走 root（su input keyevent），和正式动作同一条路径，
- * 试通了再决定要不要绑。
+ * <p>用途是「诊断/试键」：手输一个键值或点常用键，立刻用 root `input keyevent` 注入一次，
+ * 和正式动作走同一条路（{@code Actions.run("key:NN")}）。适合验证：
+ * <ul>
+ *   <li>某个键值在这台车机上到底有没有用（车机自己会不会拦）；</li>
+ *   <li>某个按键坏了？用注入代替实体键，确认是硬件还是映射问题。</li>
+ * </ul>
+ * 不写任何配置，退出即无痕。
  */
 @Composable
-private fun MainActivity.KeyTriggerCard(defaultCode: Int) {
-    var keyText by remember { mutableStateOf(if (defaultCode > 0) defaultCode.toString() else "") }
+fun MainActivity.KeyTriggerUi(s: KeyTriggerScreen) {
+    val pal = LocalPal.current
+    var keyText by remember { mutableStateOf("") }
+    var lastAt by remember { mutableIntStateOf(0) }
     AppCard {
-        SectionText("直接触发（不保存，立刻试一下）")
+        SectionText("说明")
+        Text(
+            "这里只做「注入」：填键值按一下，模块就用 root input keyevent 发一次，" +
+                "不写配置、不影响任何映射。\n" +
+                "用途：确认某个键值在这台车机上到底有没有用、或者实体键坏了时当替身。",
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            fontSize = 13.sp, lineHeight = 19.sp, color = pal.sub.c()
+        )
+    }
+    AppCard {
+        SectionText("注入按键")
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1324,23 +1343,21 @@ private fun MainActivity.KeyTriggerCard(defaultCode: Int) {
             Box(Modifier.weight(1f)) {
                 AppInput("按键号，如 24 / 291 / 288", keyText, { keyText = it })
             }
-            // 用 chip 而不是 DpButton：DpButton 内部是 fillMaxWidth，放在 Row 里会抢满整行，
-            // 把左边的输入框压成 0 宽（和「通道验证」页那次是同一个坑）。
-            DpChip("触发", true, Modifier.padding(start = 8.dp)) {
-                val code = keyText.trim().toIntOrNull() ?: 0
-                if (code > 0) {
-                    Actions.run(this@KeyTriggerCard, "key:$code", code)
-                    DpadAvcService.toast("已注入键值 " + code + "（" + Keys.nameOf(code) + "）")
-                } else {
-                    DpadAvcService.toast("先填按键号，比如 24")
-                }
+            // 用 chip 而不是 DpButton：DpButton 内部是 fillMaxWidth，放进 Row 会抢满整行
+            DpChip("注入", true, Modifier.padding(start = 8.dp)) {
+                triggerKey(keyText) { lastAt++ }
             }
         }
-        Text(
-            "常用键值（点一下立刻注入，不用先绑定）",
-            modifier = Modifier.padding(start = 14.dp, top = 8.dp),
-            fontSize = 12.sp, color = LocalPal.current.sub.c()
-        )
+        if (lastAt > 0) {
+            Text(
+                "已注入 " + keyText + "（" + Keys.nameOf(keyText.trim().toIntOrNull() ?: 0) + "）",
+                modifier = Modifier.padding(start = 14.dp, top = 6.dp),
+                fontSize = 12.sp, color = pal.ok.c()
+            )
+        }
+    }
+    AppCard {
+        SectionText("常用键值（点一下立刻注入）")
         Row(
             Modifier
                 .horizontalScroll(rememberScrollState())
@@ -1353,12 +1370,29 @@ private fun MainActivity.KeyTriggerCard(defaultCode: Int) {
                     if (i == 0) Modifier else Modifier.padding(start = 8.dp)
                 ) {
                     keyText = code.toString()
-                    Actions.run(this@KeyTriggerCard, "key:$code", code)
+                    lastAt++
+                    Actions.run(this@KeyTriggerUi, "key:$code", code)
                     DpadAvcService.toast("已注入键值 " + code + "（" + Keys.nameOf(code) + "）")
                 }
             }
         }
     }
+    HintText(
+        "注入需要 root（模块自带 su）。想把这个键变成动作，去首页「添加按键」里配映射，别在这页配。",
+        Modifier.padding(start = 6.dp, top = 6.dp)
+    )
+}
+
+/** 注入一次；输入非法时只提示，不执行 */
+private fun MainActivity.triggerKey(text: String, onDone: () -> Unit) {
+    val code = text.trim().toIntOrNull() ?: 0
+    if (code <= 0) {
+        DpadAvcService.toast("先填按键号，比如 24")
+        return
+    }
+    Actions.run(this, "key:$code", code)
+    onDone()
+    DpadAvcService.toast("已注入键值 " + code + "（" + Keys.nameOf(code) + "）")
 }
 
 // ================= 视角 / 全局动作 =================
