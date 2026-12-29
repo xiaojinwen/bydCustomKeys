@@ -30,3 +30,6 @@ probe_report.txt
 
 # build log (gradlew output redirect)
 build.log
+
+# 本地调研产物（ROM 反编译参考源码、校验报告、临时 apk）—— 只留本机，不入库
+.workbuddy/
