@@ -719,6 +719,18 @@ fun MainActivity.CarTestUi(s: CarTestScreen) {
     val pal = LocalPal.current
     tick.value
     val items = CarTest.items()
+    if (!BydCar.usable()) {
+        AppCard {
+            SectionText("注意：这台设备没有车控接口")
+            Text(
+                "没找到 android.hardware.bydauto 的空调设备类，说明当前不在车机上" +
+                    "（手机 / 模拟器 / 非 BYD 车机）。在这里点任何通道都会失败，这是正常的——" +
+                    "要验证请把模块刷到车上再进这一页。",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                fontSize = 13.sp, lineHeight = 19.sp, color = pal.warn.c()
+            )
+        }
+    }
     AppCard {
         SectionText("怎么用")
         Text(
@@ -758,22 +770,35 @@ private fun MainActivity.CarTestRow(item: CarTest.Item) {
     val pal = LocalPal.current
     var v by remember(item.label) { mutableIntStateOf(item.def) }
     val last = CarTest.lastOf(item.label)
+    // 布局：标题 + 通道名占一整行，控件另起一行并横向滚动。
+    // 之前把控件塞在同一行里，DpButton 内部是 fillMaxWidth，会把左边的标签挤到只剩一个字的宽度
+    // （截图上「主驾温度」竖排就是这样来的）。控件行能滚，多长的 chip 列表也不会再挤压文字。
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    item.label + (if (item.danger) "  ⚠" else ""),
-                    fontSize = 15.sp, color = pal.text.c()
-                )
-                Text(item.channel, fontSize = 11.sp, color = pal.muted2.c())
-            }
+        Text(
+            item.label + (if (item.danger) "  ⚠" else ""),
+            fontSize = 15.sp, color = pal.text.c()
+        )
+        Text(
+            item.channel,
+            modifier = Modifier.padding(top = 1.dp),
+            fontSize = 11.sp, color = pal.muted2.c()
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             when (item.kind) {
-                "act" -> DpButton("执行", false) { fireCarTest(item, item.def) }
-                "sw" -> Row {
+                "act" -> DpChip(if (item.danger) "执行 ⚠" else "执行", false) {
+                    fireCarTest(item, item.def)
+                }
+                "sw" -> {
                     DpChip("关", v == 0) { v = 0; fireCarTest(item, 0) }
                     DpChip("开", v == 1, Modifier.padding(start = 8.dp)) {
                         v = 1
@@ -783,31 +808,25 @@ private fun MainActivity.CarTestRow(item: CarTest.Item) {
                 else -> {
                     val span = item.max - item.min
                     if (span <= 6) {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState())
-                        ) {
-                            for (x in item.min..item.max) {
-                                DpChip(
-                                    x.toString(), v == x,
-                                    if (x == item.min) Modifier else Modifier.padding(start = 6.dp)
-                                ) {
-                                    v = x
-                                    fireCarTest(item, x)
-                                }
+                        for (x in item.min..item.max) {
+                            DpChip(
+                                x.toString(), v == x,
+                                if (x == item.min) Modifier else Modifier.padding(start = 6.dp)
+                            ) {
+                                v = x
+                                fireCarTest(item, x)
                             }
                         }
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            DpChip("−", false) { if (v > item.min) v-- }
-                            Text(
-                                v.toString(),
-                                Modifier.padding(horizontal = 10.dp),
-                                fontSize = 16.sp, color = pal.text.c()
-                            )
-                            DpChip("+", false) { if (v < item.max) v++ }
-                            DpButton("执行", false, Modifier.padding(start = 10.dp)) {
-                                fireCarTest(item, v)
-                            }
+                        DpChip("−", false) { if (v > item.min) v-- }
+                        Text(
+                            v.toString(),
+                            Modifier.padding(horizontal = 12.dp),
+                            fontSize = 16.sp, color = pal.text.c()
+                        )
+                        DpChip("+", false) { if (v < item.max) v++ }
+                        DpChip("执行", true, Modifier.padding(start = 12.dp)) {
+                            fireCarTest(item, v)
                         }
                     }
                 }
@@ -816,7 +835,7 @@ private fun MainActivity.CarTestRow(item: CarTest.Item) {
         if (last.isNotEmpty()) {
             Text(
                 last,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = 6.dp),
                 fontSize = 12.sp, lineHeight = 16.sp,
                 color = if (last.startsWith("✅")) pal.ok.c() else pal.warn.c()
             )
@@ -1296,7 +1315,9 @@ private fun MainActivity.KeyTriggerCard(defaultCode: Int) {
             Box(Modifier.weight(1f)) {
                 AppInput("按键号，如 24 / 291 / 288", keyText, { keyText = it })
             }
-            DpButton("触发", false, Modifier.padding(start = 8.dp)) {
+            // 用 chip 而不是 DpButton：DpButton 内部是 fillMaxWidth，放在 Row 里会抢满整行，
+            // 把左边的输入框压成 0 宽（和「通道验证」页那次是同一个坑）。
+            DpChip("触发", true, Modifier.padding(start = 8.dp)) {
                 val code = keyText.trim().toIntOrNull() ?: 0
                 if (code > 0) {
                     Actions.run(this@KeyTriggerCard, "key:$code", code)
