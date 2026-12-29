@@ -36,6 +36,57 @@ final class CmdRun {
         DpadAvcService.sendAvc(code);
     }
 
+    /**
+     * 调出全景影像。
+     *
+     * <p>老做法是 {@code input keyevent 288}（「全景影像键」），但 AVC 里根本没有 288 这个分支：
+     * 它收到 keycode 只会转成消息切模式，**从不拉起界面** —— 所以「启动360」一直是哑的。
+     * 现在按可靠度依次尝试：
+     * <ol>
+     *   <li>显式启动 {@code com.byd.avc/.AutoVideoActivity}（等同点桌面 360 图标）；</li>
+     *   <li>root {@code am start}（应用被裁权限时的兜底）；</li>
+     *   <li>最后才发 keyevent 294（AVC 自己认的全景键）＋ 288（老车型）。</li>
+     * </ol>
+     * 界面起来后补一个 3001（前视 2D），避免停在上一轮的奇怪视角。
+     */
+    static boolean avcLaunch(Context ctx) {
+        boolean started = false;
+        try {
+            Intent it = new Intent(Intent.ACTION_MAIN);
+            it.setComponent(new android.content.ComponentName(
+                    "com.byd.avc", "com.byd.avc.AutoVideoActivity"));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            (ctx != null ? ctx : App.ctx()).startActivity(it);
+            started = true;
+            DpadAvcService.logStatic("启动360：显式 Activity 已发出");
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("启动360：显式 Activity 失败 " + t + "，改走 am start");
+        }
+        if (!started) {
+            shell("am start -n com.byd.avc/.AutoVideoActivity");
+            started = true;
+        }
+        // 起界面要一点时间，稍后再选视角；失败就再补一次按键
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(1200);
+                } catch (Throwable ignored) {
+                }
+                DpadAvcService.sendAvc(3001);
+            }
+        }).start();
+        return started;
+    }
+
+    /** 拉起 360 失败时的兜底：AVC 自己认的全景键 294，再不行用老车型的 288 */
+    static void avcLaunchByKey() {
+        shell("input keyevent 294");
+        shell("input keyevent 288");
+    }
+
     static void avcExit() {
         DpadAvcService.global("back");
     }

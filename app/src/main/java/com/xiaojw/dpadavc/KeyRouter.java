@@ -35,6 +35,8 @@ final class KeyRouter {
         boolean longFired;
         boolean doubleFired;
         boolean singlePending;
+        /** 只有单击时才做的事：按下就已经执行过单击，抬手别再补一次 */
+        boolean firedOnDown;
         Runnable longTask;
         Runnable singleTask;
     }
@@ -182,6 +184,23 @@ final class KeyRouter {
                     h.removeCallbacks(st.longTask);
                     st.longTask = null;
                 }
+                // 只配了单击（没配双击、没配长按）：按下即执行，不等抬手、不等双击窗口。
+                // 360 影像界面的方向键就是这种配置 ——「按下去就切视角」才是想要的，
+                // 等 280ms 双击窗口再动手会明显发木；只有真配了双击动作才需要等。
+                boolean singleOnly = !KeyConfig.filled(rule.dbl) && !KeyConfig.filled(rule.lng);
+                if (singleOnly) {
+                    if (KeyConfig.filled(rule.single)) {
+                        st.firedOnDown = true;
+                        fire(rule, 1, code);
+                        return;
+                    }
+                    // 单击没设但这是 360 方向键：直接走默认切视角，别等抬手
+                    if (legacyFallback(code)) {
+                        st.firedOnDown = true;
+                        return;
+                    }
+                }
+                st.firedOnDown = false;
                 if (KeyConfig.filled(rule.lng)) {
                     if (e.getRepeatCount() > 0) {
                         // 已经是重复事件：这个键早就在按着了，直接算长按
@@ -230,6 +249,11 @@ final class KeyRouter {
             }
             if (st.doubleFired) {
                 st.doubleFired = false;
+                return;
+            }
+            if (st.firedOnDown) {
+                // 按下时已经执行过单击，抬手什么都不做
+                st.firedOnDown = false;
                 return;
             }
             if (KeyConfig.filled(rule.dbl) && !noDoubleWait(cfg, rule, code)) {
@@ -300,6 +324,7 @@ final class KeyRouter {
             st.singleTask = null;
         }
         st.singlePending = false;
+        st.firedOnDown = false;
         st.longFired = true;
     }
 

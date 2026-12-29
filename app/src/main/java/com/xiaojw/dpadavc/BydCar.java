@@ -201,6 +201,23 @@ public final class BydCar {
         }
     }
 
+    /** 调用无参 int getter：读不到返回 null（用于「写完回读」，判断是不是真的生效） */
+    private static Integer callGetInt(String devCls, String method) {
+        Object dev = device(devCls);
+        if (dev == null) {
+            return null;
+        }
+        Method m = find(dev.getClass(), method, 0);
+        if (m == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(toInt(m.invoke(dev)));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /**
      * 空调类 set 接口返回 AC_COMMAND_*（成功=0，其余是 INVALID_VALUE / TIMEOUT / BUSY / FAILED）。
      * 以前只要不抛异常就算成功，车机明确拒绝也会被记成"已执行"，所以单独判一下返回值。
@@ -353,8 +370,20 @@ public final class BydCar {
 
     /** 锁车 / 解锁（BYDAutoSettingDevice.setDoorLock：1 锁 / 0 解锁） */
     static boolean doorLock(boolean lock) {
-        boolean ok = callOk(SETTING, new Object[]{Integer.valueOf(lock ? 1 : 0)}, "setDoorLock");
-        DpadAvcService.logStatic("门锁 " + (lock ? "上锁" : "解锁") + " -> " + (ok ? "OK" : "失败"));
+        int want = lock ? 1 : 0;
+        Integer before = callGetInt(SETTING, "getDoorLock");
+        if (before != null && before.intValue() == want) {
+            DpadAvcService.logStatic("门锁：当前已经是「" + (lock ? "上锁" : "解锁") + "」，跳过");
+            return true;
+        }
+        boolean ok = callOk(SETTING, new Object[]{Integer.valueOf(want)}, "setDoorLock");
+        // 回读 getDoorLock()（feature 2213，和写入同一个编码）：
+        // 车控域要求车辆静止 + 智能钥匙在车内，条件不满足时 rc 仍是 0 但门不动。
+        Integer cur = callGetInt(SETTING, "getDoorLock");
+        DpadAvcService.logStatic("门锁 " + (lock ? "上锁" : "解锁") + " -> " + (ok ? "OK" : "失败")
+                + (cur == null ? "" : "（回读 " + cur + "）")
+                + (cur != null && cur.intValue() != want
+                ? " 车机没执行：确认在 ON 挡、钥匙在车内" : ""));
         return ok;
     }
 
@@ -406,7 +435,12 @@ public final class BydCar {
             return AC_READ_FAIL;
         }
         int area = constInt(AC, 0, "AC_TEMPERATURE_MAIN");
-        int unit = constInt(AC, 0, "AC_TEMPERATURE_UNIT_CELSIUS", "AC_TEMPERATURE_UNIT_C");
+        // 单位必须用 SDK 真实的常量名：AC_TEMPERATURE_UNIT_OC=1 是摄氏、OF=0 是华氏。
+        // 老代码写的 AC_TEMPERATURE_UNIT_CELSIUS / _C 在本 ROM 里不存在，
+        // constInt 退回默认值 0 —— 那正好是「华氏」！于是读回来是 70 多（华氏），
+        // 再按摄氏夹到 33℃，上下键调温度就会跳。
+        int unit = constInt(AC, 1, "AC_TEMPERATURE_UNIT_OC",
+                "AC_TEMPERATURE_UNIT_CELSIUS", "AC_TEMPERATURE_UNIT_C");
         String[] names = {"getTemprature", "getTemperature", "getAcTemperature"};
         Object[][] args = {
                 new Object[]{Integer.valueOf(area), Integer.valueOf(unit)},
@@ -620,11 +654,9 @@ public final class BydCar {
     }
 
     // ---------------- 媒体 ----------------
-
-    static boolean media(int mode, int action) {
-        return call(MEDIA, new Object[]{Integer.valueOf(mode), Integer.valueOf(action), null},
-                "controlMedia");
-    }
+    // 本 ROM 没有 BYDAutoMediaCenterDevice（framework.jar 里搜不到这个类），
+    // 所以原来那个 {MEDIA, "controlMedia"} 的封装是死代码，删掉免得误导。
+    // 媒体控制一律走 AudioManager.dispatchMediaKeyEvent（见 Actions.mediaPlayPause）。
 
     // ---------------- 车辆设置（BYDAutoSettingDevice 的官方 set 接口） ----------------
 
@@ -759,12 +791,23 @@ public final class BydCar {
 
     /** 日行灯 开/关（灯光域：DAY_RUNNING_LIGHT_ON=1 / OFF=2） */
     static boolean dayRunningLight(boolean on) {
+        int v = constInt(LIGHT, on ? 1 : 2,
+                on ? "DAY_RUNNING_LIGHT_ON" : "DAY_RUNNING_LIGHT_OFF");
+        // 设备方法 setDayTimeLightState 写的就是同一个 feature，但自带 0~2 值域校验
+        if (callOk(LIGHT, new Object[]{Integer.valueOf(v)}, "setDayTimeLightState")) {
+            return true;
+        }
         return featureOnOff(LIGHT, "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET", on,
                 "DAY_RUNNING_LIGHT_ON", "DAY_RUNNING_LIGHT_OFF", 1, 2);
     }
 
     /** 引擎模拟（低速行人提示音）开/关（发动机域：ON=1 / OFF=0） */
     static boolean engineVoice(boolean on) {
+        int v = on ? constInt(ENGINE, 1, "ENGINE_VOICE_SIMULATOR_ON")
+                : constInt(ENGINE, 0, "ENGINE_VOICE_SIMULATOR_OFF");
+        if (callOk(ENGINE, new Object[]{Integer.valueOf(v)}, "setEngineVoiceSimulatorState")) {
+            return true;
+        }
         return featureOnOff(ENGINE, "ENGINE_VOICE_SIMULATOR_STATE_SET", on,
                 "ENGINE_VOICE_SIMULATOR_ON", "ENGINE_VOICE_SIMULATOR_OFF", 1, 0);
     }
@@ -775,16 +818,176 @@ public final class BydCar {
                 || featureStrict("LIGHT_MUSIC_RHYTHM_MODE_SET", on ? 1 : 0);
     }
 
-    /** 电动尾门：true 打开 / false 关闭（设置域的电动尾门模式开关） */
+    // ---------------- 天窗 / 遮阳帘 ----------------
+    // 老实现写的是**只读** id（BODYWORK_MOON_ROOF_OPEN_PERCENT / _SUNSHADE_PANEL_PERCENT），
+    // 总线下发后返回 0、车上一动不动。写口是 ..._SET，且天窗的百分比还有值域限制
+    // （0 或 21~100，1~20 会被 -2147482645 拦掉）。这里改走设备方法，语义最干净。
+
+    /** 天窗：true 打开 / false 关闭（voiceCtlMoonRoof：1=开 2=关） */
+    static boolean moonRoof(boolean open) {
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(open ? 1 : 2)}, "voiceCtlMoonRoof");
+        if (!ok) {
+            // 部分车型没有语音通道，退回百分比：开=100、关=0（绝不能发 1~20）
+            ok = callOk(BODY, new Object[]{Integer.valueOf(open ? 100 : 0)}, "setMoonRoofState");
+        }
+        DpadAvcService.logStatic("天窗 " + (open ? "开" : "关") + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 天窗起翘透气（voiceCtlMoonRoof 5=VENTILATE，实车是起翘不是平移） */
+    static boolean moonRoofVent() {
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(5)}, "voiceCtlMoonRoof");
+        if (!ok) {
+            ok = callOk(BODY, new Object[]{Integer.valueOf(30)}, "setMoonRoofState");
+        }
+        DpadAvcService.logStatic("天窗 透气 -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 天窗开度百分比：0=关，21~100=开度，其余夹到最近合法值 */
+    static boolean moonRoofPercent(int pct) {
+        int v = pct <= 0 ? 0 : Math.max(21, Math.min(100, pct));
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(v)}, "setMoonRoofState");
+        DpadAvcService.logStatic("天窗开度 " + v + "% -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 遮阳帘：true 收起（=打开透光）/ false 展开（=遮阳） */
+    static boolean sunshade(boolean open) {
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(open ? 1 : 2)}, "voiceCtlSunshadePanel");
+        if (!ok) {
+            ok = callOk(BODY, new Object[]{Integer.valueOf(open ? 100 : 0)}, "setSunshadeState");
+        }
+        DpadAvcService.logStatic("遮阳帘 " + (open ? "收起" : "展开") + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 遮阳帘开度：0=全展开 100=全收起 */
+    static boolean sunshadePercent(int pct) {
+        int v = Math.max(0, Math.min(100, pct));
+        boolean ok = callOk(BODY, new Object[]{Integer.valueOf(v)}, "setSunshadeState");
+        DpadAvcService.logStatic("遮阳帘开度 " + v + "% -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    // ---------------- 氛围灯（设置域，不是灯光域！） ----------------
+    // BYDAutoLightDevice 里没有任何 IAL 方法；氛围灯在 Setting 域，
+    // 而且颜色/亮度/区域三个老 id 全是只读 id。亮度真值域是 0~5（SDK 内部 +1 写 1~6）。
+
+    /** 氛围灯颜色 0~31（0=无效/最暗，1 冰蓝 2 冷白 3 暖白 4 橙红 5 正红 6 紫红 7 深蓝，31=自定义） */
+    static boolean ialColor(int color) {
+        int v = Math.max(0, Math.min(31, color));
+        boolean ok = callOk(SETTING, new Object[]{Integer.valueOf(v)}, "setIALColor");
+        DpadAvcService.logStatic("氛围灯颜色 " + v + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 氛围灯亮度 0~5（0 最暗；SDK 没有「关灯」独立开关，关就是 0） */
+    static boolean ialBrightness(int level) {
+        int v = Math.max(0, Math.min(5, level));
+        boolean ok = callOk(SETTING, new Object[]{Integer.valueOf(v)}, "setIALBrightness");
+        Integer cur = callGetInt(SETTING, "getIALBrightness");
+        DpadAvcService.logStatic("氛围灯亮度 " + v + " -> " + (ok ? "OK" : "失败")
+                + (cur == null ? "" : "（回读 " + cur + "）"));
+        return ok;
+    }
+
+    /** 氛围灯区域：1 前排 / 2 后排 / 3 全车 */
+    static boolean ialArea(int area) {
+        int v = Math.max(1, Math.min(3, area));
+        return callOk(SETTING, new Object[]{Integer.valueOf(v)}, "setIALArea");
+    }
+
+    // ---------------- 电动尾门 ----------------
+    // SET_CAR_BACK_DOOR_ELECTRIC_MODE_SET 是「电动尾门模式」配置位，改它尾门不会动；
+    // 真正的开关门动作是 voiceCtlBackDoor：1 开 / 2 停 / 3 关。
+
+    /** 开关后备箱：true 开 / false 关 */
     static boolean backDoor(boolean open) {
-        return feature(SETTING, "SET_CAR_BACK_DOOR_ELECTRIC_MODE_SET", open ? 1 : 0)
-                || featureStrict("SET_CAR_BACK_DOOR_ELECTRIC_MODE_SET", open ? 1 : 0);
+        boolean ok = callOk(SETTING, new Object[]{Integer.valueOf(open ? 1 : 3)}, "voiceCtlBackDoor");
+        DpadAvcService.logStatic("后备箱 " + (open ? "开" : "关") + " -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    /** 后备箱暂停（电动尾门开到一半停止/反向） */
+    static boolean backDoorStop() {
+        return callOk(SETTING, new Object[]{Integer.valueOf(2)}, "voiceCtlBackDoor");
+    }
+
+    /** 尾门开启高度 15~100（百分比） */
+    static boolean backDoorHeight(int pct) {
+        int v = Math.max(15, Math.min(100, pct));
+        return callOk(SETTING, new Object[]{Integer.valueOf(v)}, "setBackDoorOpenedHeight");
+    }
+
+    // ---------------- 陡坡缓降 HDC（ADAS 域） ----------------
+    // BYDAutoADASDevice.setHDCState(int)：1=开 0=关（SDK 内部转成 HAL 的 1=ON / 2=OFF）。
+    // 状态读 getHDCState()：0 关 / 1 开 / 2 无效；hasFeature("HDC") 1=有、0=没有、65535=链路异常。
+
+    /** 陡坡缓降：返回 false 表示本车没有该通道 */
+    static boolean hdc(boolean on) {
+        Object dev = device(ADAS);
+        if (dev == null) {
+            DpadAvcService.logStatic("陡坡缓降：ADAS 设备不可用");
+            return false;
+        }
+        Integer rc = invokeIntMethod(dev, "setHDCState", on ? 1 : 0);
+        if (!rcOk(rc)) {
+            // 老固件没有这个方法：退回 feature 写口
+            if (!feature(ADAS, "ADAS_CMD_HDC_SWITCH_SET", on ? 1 : 0)) {
+                DpadAvcService.logStatic("陡坡缓降：本车没有 HDC 通道");
+                return false;
+            }
+        }
+        int st = hdcState();
+        DpadAvcService.logStatic("陡坡缓降 " + (on ? "开" : "关") + " -> "
+                + (st < 0 ? "已发送（读不到状态）" : "回读 " + st));
+        return true;
+    }
+
+    /** HDC 状态：1 开 / 0 关 / 2 无效 / -1 读不到 */
+    static int hdcState() {
+        Object dev = device(ADAS);
+        if (dev == null) {
+            return -1;
+        }
+        Method m = find(dev.getClass(), "getHDCState", 0);
+        if (m == null) {
+            return -1;
+        }
+        try {
+            return toInt(m.invoke(dev));
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 本车是否有陡坡缓降（hasFeature("HDC")：1 有 / 0 没有 / 65535 未知） */
+    static boolean hdcSupported() {
+        Object dev = device(ADAS);
+        if (dev == null) {
+            return false;
+        }
+        Method m = find(dev.getClass(), "hasFeature", 1);
+        if (m == null || m.getParameterTypes()[0] != String.class) {
+            return false;
+        }
+        try {
+            return toInt(m.invoke(dev, "HDC")) == 1;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 里程 1 / 2 清零（仪表域，值 1 触发） */
     static boolean clearMileage(int which) {
-        String f = which == 2 ? "INSTRUMENT_CLEAR_MILEAGE2_SET" : "INSTRUMENT_CLEAR_MILEAGE1_SET";
-        boolean ok = feature(INSTRUMENT, f, 1);
+        // 设备方法 resetMileage(target, 1)：target 1=里程1、2=里程2、3=近50km平均能耗
+        boolean ok = callOk(INSTRUMENT,
+                new Object[]{Integer.valueOf(which), Integer.valueOf(1)}, "resetMileage");
+        if (!ok) {
+            String f = which == 2 ? "INSTRUMENT_CLEAR_MILEAGE2_SET" : "INSTRUMENT_CLEAR_MILEAGE1_SET";
+            ok = feature(INSTRUMENT, f, 1);
+        }
         DpadAvcService.logStatic("里程" + which + " 清零 -> " + (ok ? "OK" : "失败"));
         return ok;
     }
@@ -792,47 +995,80 @@ public final class BydCar {
     /** 仪表背光亮度 1~22 */
     static boolean instrumentBright(int level) {
         int v = Math.max(1, Math.min(22, level));
-        boolean ok = feature(INSTRUMENT, "INSTRUMENT_BACKLIGHT_BRIGHTNESS_SET", v);
-        DpadAvcService.logStatic("仪表亮度 " + v + " -> " + (ok ? "OK" : "失败"));
+        // 自动模式(1) / 联动模式(2) 打开时，手动亮度会被车控域忽略（夜里被自动压暗就是这个）。
+        // 所以先把手动权要回来，再写亮度。
+        callOk(INSTRUMENT, new Object[]{Integer.valueOf(1), Integer.valueOf(0)}, "setBacklightModeState");
+        callOk(INSTRUMENT, new Object[]{Integer.valueOf(2), Integer.valueOf(0)}, "setBacklightModeState");
+        boolean ok = callOk(INSTRUMENT, new Object[]{Integer.valueOf(v)}, "setBacklightBrightness");
+        if (!ok) {
+            ok = feature(INSTRUMENT, "INSTRUMENT_BACKLIGHT_BRIGHTNESS_SET", v);
+        }
+        Integer cur = callGetInt(INSTRUMENT, "getBacklightBrightness");
+        DpadAvcService.logStatic("仪表亮度 " + v + " -> " + (ok ? "OK" : "失败")
+                + (cur == null ? "" : "（回读 " + cur + "）"));
         return ok;
     }
 
-    /** 座椅位置 -> AC 域 feature 名（1 主驾 / 2 副驾 / 3 左后 / 4 右后） */
-    private static String seatFeature(int area, boolean heat) {
-        String p;
-        switch (area) {
-            case 1:
-                p = "AC_MAIN_DRIVE_SEAT_";
-                break;
-            case 2:
-                p = "AC_PASSENGER_SEAT_";
-                break;
-            case 3:
-                p = "AC_REAR_LEFT_SEAT_";
-                break;
-            default:
-                p = "AC_REAR_RIGHT_SEAT_";
-                break;
-        }
-        return p + (heat ? "HEATING" : "VENTILATING") + "_LEVEL_SET";
+    // ---------------- 座椅通风 / 加热（设置域，两参数设备方法） ----------------
+    // 老代码拼的 AC_MAIN_DRIVE_SEAT_HEATING_LEVEL_SET 等 8 个常量在本 ROM 里**根本不存在**，
+    // 永远走不到下发；AC 域也没有座椅控制（只有只读能力上报）。真值在 Setting 域：
+    //   setSeatHeatingState / setSeatVentilatingState(seatID 1..4, state)
+    //   state 没有 0！1=关 2=一档 3=二档 4=三档（主驾另有 5/6 两个扩展位）
+    // 所以 UI 的 0~3 档要整体 +1。
+
+    /** UI 档位 0~3 -> SDK state 1~4 */
+    private static int seatState(int level) {
+        return Math.max(0, Math.min(3, level)) + 1;
     }
 
     /** 座椅通风档位：0 = 关，1~3 档 */
     static boolean seatVentilate(int area, int level) {
-        int v = Math.max(0, Math.min(3, level));
-        boolean ok = feature(AC, seatFeature(area, false), v);
-        DpadAvcService.logStatic("座椅通风 area=" + area + " 档=" + v + " -> " + (ok ? "OK" : "失败"));
+        int st = seatState(level);
+        boolean ok = callOk(SETTING,
+                new Object[]{Integer.valueOf(area), Integer.valueOf(st)}, "setSeatVentilatingState");
+        Integer cur = null;
+        Object dev = device(SETTING);
+        if (dev != null) {
+            Method m = find(dev.getClass(), "getSeatVentilatingState", 1);
+            if (m != null) {
+                try {
+                    cur = Integer.valueOf(toInt(m.invoke(dev, Integer.valueOf(area))));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        DpadAvcService.logStatic("座椅通风 area=" + area + " 档=" + level + "(" + st + ") -> "
+                + (ok ? "OK" : "失败") + (cur == null ? "" : "（回读 " + cur + "）"));
         return ok;
     }
 
     /** 座椅加热档位：0 = 关，1~3 档 */
     static boolean seatHeat(int area, int level) {
-        int v = Math.max(0, Math.min(3, level));
-        boolean ok = feature(AC, seatFeature(area, true), v);
-        DpadAvcService.logStatic("座椅加热 area=" + area + " 档=" + v + " -> " + (ok ? "OK" : "失败"));
+        int st = seatState(level);
+        boolean ok = callOk(SETTING,
+                new Object[]{Integer.valueOf(area), Integer.valueOf(st)}, "setSeatHeatingState");
+        DpadAvcService.logStatic("座椅加热 area=" + area + " 档=" + level + "(" + st + ") -> "
+                + (ok ? "OK" : "失败"));
         return ok;
     }
 
+    /** 本车有没有座椅加热/通风（hasFeature 返回 1/2/3 表示有，0 没有，65535 未知） */
+    static boolean seatHeatVentSupported() {
+        Object dev = device(SETTING);
+        if (dev == null) {
+            return false;
+        }
+        Method m = find(dev.getClass(), "hasFeature", 1);
+        if (m == null || m.getParameterTypes()[0] != String.class) {
+            return false;
+        }
+        try {
+            int r = toInt(m.invoke(dev, "SeatHeatingAndVentilating"));
+            return r == 1 || r == 2 || r == 3;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
     /** 座椅按摩 开/关（设置域；开=波浪模式，关=CLOSE） */
     static boolean seatMassage(int area, boolean on) {
         String f;
@@ -862,14 +1098,60 @@ public final class BydCar {
     static boolean energyFeedback(boolean standard) {
         int v = constInt(SETTING, standard ? 1 : 2,
                 standard ? "SET_DR_ENERGY_FB_STANDARD" : "SET_DR_ENERGY_FB_LARGE");
-        return setInt("setEnergyFeedback", v);
+        boolean ok = setInt("setEnergyFeedback", v);
+        // SDK 没给 1/2 的语义枚举，回读一次写进日志，方便在车上一眼确认哪边是「标准」
+        Integer cur = callGetInt(SETTING, "getEnergyFeedback");
+        DpadAvcService.logStatic("能量回馈 " + (standard ? "标准" : "较大") + " -> "
+                + (ok ? "OK" : "失败") + (cur == null ? "" : "（回读 " + cur + "）"));
+        return ok;
     }
 
-    /** 转向助力：true=舒适，false=运动 */
+    /**
+     * 转向助力的 1/2 语义。SDK 里**没有** SET_DR_ST_ASSIS_COMFORT / _SPORT 这类常量，
+     * 也没给枚举，所以先用「1=舒适、2=运动」，靠回读自动纠正一次（见 steerAssis）。
+     */
+    private static int steerComfort = 1;
+    private static int steerSport = 2;
+
+    private static boolean writeSteer(int v) {
+        Integer rc = invoke(SETTING, new Object[]{Integer.valueOf(v)}, "setSteerAssis");
+        return rc != null && rc.intValue() >= 0;
+    }
+
+    /**
+     * 转向助力：true=舒适，false=运动。
+     *
+     * <p>通道本身是对的（{@code setSteerAssis} 只收 1/2），但 1/2 谁是舒适 SDK 没写。
+     * 所以写完立刻 {@code getSteerAssis()} 回读：如果车机没变成我们写的值，说明语义反了，
+     * 立刻改发另一个值并记住正确映射 —— 用户第一次点就能拿到想要的手感，
+     * 日志里也会写清楚这台车到底是 1=舒适 还是 2=舒适。
+     */
     static boolean steerAssis(boolean comfort) {
-        int v = constInt(SETTING, comfort ? 1 : 2,
-                comfort ? "SET_DR_ST_ASSIS_COMFORT" : "SET_DR_ST_ASSIS_SPORT");
-        return setInt("setSteerAssis", v);
+        int want = comfort ? steerComfort : steerSport;
+        boolean ok = writeSteer(want);
+        Integer cur = callGetInt(SETTING, "getSteerAssis");
+        if (ok && cur != null && cur.intValue() != want) {
+            int alt = want == 1 ? 2 : 1;
+            DpadAvcService.logStatic("转向助力：写 " + want + " 后回读 " + cur + "，改发 " + alt);
+            if (writeSteer(alt)) {
+                Integer cur2 = callGetInt(SETTING, "getSteerAssis");
+                if (cur2 != null && cur2.intValue() == alt) {
+                    // 记住正确映射，下次直接发对的那个值
+                    if (comfort) {
+                        steerComfort = alt;
+                        steerSport = want;
+                    } else {
+                        steerSport = alt;
+                        steerComfort = want;
+                    }
+                    cur = cur2;
+                }
+            }
+        }
+        DpadAvcService.logStatic("转向助力 " + (comfort ? "舒适" : "运动") + " -> "
+                + (ok ? "OK" : "失败") + (cur == null ? "" : "（回读 " + cur
+                + "，本车 " + steerComfort + "=舒适 " + steerSport + "=运动）"));
+        return ok;
     }
 
     /** 空调自动模式：true=经济，false=舒适 */
@@ -998,12 +1280,14 @@ public final class BydCar {
     /** 常用私有 feature 别名：名称 -> {设备, feature 常量} */
     static final String[][] FEATURES = {
             {"车窗", SETTING, "SET_CAR_CTRL_WINDOW"},
-            {"天窗", BODY, "BODYWORK_MOON_ROOF_OPEN_PERCENT"},
-            {"遮阳帘", BODY, "BODYWORK_SUNSHADE_PANEL_PERCENT"},
+            // 注意这三条原来写的是**只读** id（下发后返回 0、车上不动），必须以 _SET 结尾
+            {"天窗", BODY, "BODYWORK_MOON_ROOF_OPEN_PERCENT_SET"},
+            {"遮阳帘", BODY, "BODYWORK_SUNSHADE_PANEL_PERCENT_SET"},
             {"尾门高度", SETTING, "SET_BACK_DOOR_OPEN_HEIGHT"},
-            {"氛围灯颜色", SETTING, "SET_IAL_ALL_COLOR"},
-            {"氛围灯亮度", SETTING, "SET_IAL_ALL_BRIGHTNESS"},
-            {"氛围灯区域", SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_AREA"},
+            // 氛围灯在设置域（灯光域没有 IAL 方法）；亮度走 feature 时要自己 +1（总线 1~6）
+            {"氛围灯颜色", SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_COLOR_SET"},
+            {"氛围灯亮度", SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_BRIGHTNESS_SET"},
+            {"氛围灯区域", SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_AREA_SET"},
             {"运行模式", ENERGY, "ENERGY_OPERATION_MODE_SET"},
             {"路面模式", ENERGY, "ENERGY_ROAD_SURFACE_MODE"},
     };
@@ -1174,10 +1458,230 @@ public final class BydCar {
 
     // ---------------- 探测 ----------------
 
+    /**
+     * 本模块实际依赖的 SDK 契约：{设备类, 方法, 参数个数, 说明}。
+     * 这份表与 {@code tools/verify_carcontrol.py} 的静态校验是同一套口径，
+     * 车机上「设置 → 工具 → 车控能力探测」会把缺失项直接列出来。
+     */
+    private static final Object[][] CONTRACT = {
+            {AC, "start", 1, "空调开"},
+            {AC, "stop", 1, "空调关"},
+            {AC, "startRearAc", 1, "后空调开"},
+            {AC, "stopRearAc", 1, "后空调关"},
+            {AC, "setAcWindLevel", 2, "风量"},
+            {AC, "setAcTemperature", 4, "温度"},
+            {AC, "setAcWindMode", 2, "风向"},
+            {AC, "setAcCycleMode", 2, "内外循环"},
+            {AC, "setAcDefrostState", 3, "除霜"},
+            {AC, "setAcVentilationState", 2, "换气"},
+            {AC, "setAcControlMode", 2, "自动/手动"},
+            {AC, "setAcTemperatureControlMode", 2, "双温区"},
+            {BODY, "setBodyWindowCtrlState", 2, "单窗"},
+            {BODY, "setAllWindowState", 4, "四窗"},
+            {BODY, "voiceCtlMoonRoof", 1, "天窗开关"},
+            {BODY, "setMoonRoofState", 1, "天窗开度"},
+            {BODY, "voiceCtlSunshadePanel", 1, "遮阳帘开关"},
+            {BODY, "setSunshadeState", 1, "遮阳帘开度"},
+            {SETTING, "setDoorLock", 1, "门锁"},
+            {SETTING, "setSteerAssis", 1, "转向助力"},
+            {SETTING, "setEnergyFeedback", 1, "能量回馈"},
+            {SETTING, "setSOCTarget", 1, "SOC 目标"},
+            {SETTING, "setSeatHeatingState", 2, "座椅加热"},
+            {SETTING, "setSeatVentilatingState", 2, "座椅通风"},
+            {SETTING, "voiceCtlBackDoor", 1, "后备箱开关"},
+            {SETTING, "setBackDoorOpenedHeight", 1, "后备箱高度"},
+            {SETTING, "setIALColor", 1, "氛围灯颜色"},
+            {SETTING, "setIALBrightness", 1, "氛围灯亮度"},
+            {SETTING, "setIALArea", 1, "氛围灯区域"},
+            {INSTRUMENT, "resetMileage", 2, "里程清零"},
+            {INSTRUMENT, "setBacklightBrightness", 1, "仪表亮度"},
+            {INSTRUMENT, "setBacklightModeState", 2, "仪表亮度模式"},
+            {CHARGING, "setSocSaveSwitch", 1, "保电开关"},
+            {ENERGY, "setOperationMode", 1, "运行模式"},
+            {ADAS, "setHDCState", 1, "陡坡缓降"},
+            {LIGHT, "setDayTimeLightState", 1, "日行灯"},
+            {ENGINE, "setEngineVoiceSimulatorState", 1, "引擎模拟"},
+    };
+
+    /**
+     * 我们通过 feature 通道直接写的常量（{设备类, 常量名}）。
+     * 除了要存在于 BYDAutoFeatureIds，还必须在 BYDAutoDeviceFeaturesMap 白名单里，
+     * 否则 AbsBYDAutoDevice.set 会以 0x80000008 直接拒掉、根本不下发。
+     */
+    private static final Object[][] WRITE_FEATURE_DEVICES = {
+            {SETTING, "SET_CAR_CTRL_WINDOW"},
+            {BODY, "BODYWORK_MOON_ROOF_OPEN_PERCENT_SET"},
+            {BODY, "BODYWORK_SUNSHADE_PANEL_PERCENT_SET"},
+            {SETTING, "SET_BACK_DOOR_OPEN_HEIGHT"},
+            {SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_COLOR_SET"},
+            {SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_BRIGHTNESS_SET"},
+            {SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_AREA_SET"},
+            {ENERGY, "ENERGY_OPERATION_MODE_SET"},
+            {ENERGY, "ENERGY_ROAD_SURFACE_MODE"},
+            {CHARGING, "CHARGING_SOC_SAVE_SWITCH_SET"},
+            {CHARGING, "CHARGING_CHARGE_WIRELESS_CHARGING_SWITCH_SET"},
+            {LIGHT, "LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE_SET"},
+            {ENGINE, "ENGINE_VOICE_SIMULATOR_STATE_SET"},
+            {LIGHT, "LIGHT_MUSIC_RHYTHM_MODE_SET"},
+            {SETTING, "SET_CAR_BACK_DOOR_ELECTRIC_MODE_SET"},
+            {INSTRUMENT, "INSTRUMENT_BACKLIGHT_BRIGHTNESS_SET"},
+            {ADAS, "ADAS_CMD_HDC_SWITCH_SET"},
+    };
+
+    /** 需要授予的 BYD 运行时权限（少一个，对应车控就是 0x80000008） */
+    private static final String[] NEED_PERMS = {
+            "BYDAUTO_AC_COMMON", "BYDAUTO_AC_GET", "BYDAUTO_AC_SET",
+            "BYDAUTO_SETTING_COMMON", "BYDAUTO_SETTING_GET", "BYDAUTO_SETTING_SET",
+            "BYDAUTO_BODYWORK_COMMON", "BYDAUTO_BODYWORK_GET", "BYDAUTO_BODYWORK_SET",
+            "BYDAUTO_ENERGY_COMMON", "BYDAUTO_ENERGY_GET", "BYDAUTO_ENERGY_SET",
+            "BYDAUTO_CHARGING_COMMON", "BYDAUTO_CHARGING_GET", "BYDAUTO_CHARGING_SET",
+            "BYDAUTO_INSTRUMENT_COMMON", "BYDAUTO_INSTRUMENT_GET", "BYDAUTO_INSTRUMENT_SET",
+            "BYDAUTO_ADAS_GET", "BYDAUTO_ADAS_SET",
+            "BYDAUTO_LIGHT_COMMON", "BYDAUTO_LIGHT_GET", "BYDAUTO_LIGHT_SET",
+            "BYDAUTO_ENGINE_COMMON", "BYDAUTO_ENGINE_GET", "BYDAUTO_ENGINE_SET",
+            "BYDAUTO_DOOR_LOCK_COMMON",
+    };
+
+    /**
+     * 只读自检：把上面三张表逐条对照当前车机，缺失项在最前面汇总。
+     * 全程只调 get 类接口，不会动车控（可以放心在行驶中按）。
+     */
+    static String selfCheck() {
+        StringBuilder sb = new StringBuilder();
+        List<String> bad = new ArrayList<String>();
+        for (Object[] row : CONTRACT) {
+            String cls = (String) row[0];
+            String name = (String) row[1];
+            int argc = ((Integer) row[2]).intValue();
+            String label = (String) row[3];
+            if (!exists(cls)) {
+                bad.add("设备缺失 " + simple(cls) + "（" + label + "）");
+                continue;
+            }
+            Object dev = device(cls);
+            if (dev == null) {
+                bad.add("实例化失败 " + simple(cls) + "（" + label + "）");
+                continue;
+            }
+            if (find(dev.getClass(), name, argc) == null) {
+                bad.add("方法缺失 " + simple(cls) + "." + name + "/" + argc + "（" + label + "）");
+            }
+        }
+        for (Object[] row : WRITE_FEATURE_DEVICES) {
+            String devCls = (String) row[0];
+            String f = (String) row[1];
+            int id = featId(f, Integer.MIN_VALUE);
+            if (id == Integer.MIN_VALUE) {
+                bad.add("feature 常量缺失 " + f);
+                continue;
+            }
+            Boolean allowed = whitelisted(devCls, id);
+            if (allowed != null && !allowed.booleanValue()) {
+                bad.add("feature 不在 " + simple(devCls) + " 白名单（会被 0x80000008 拒）: " + f);
+            }
+        }
+        if (ctx != null) {
+            for (String p : NEED_PERMS) {
+                try {
+                    if (ctx.checkSelfPermission("android.permission." + p)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        bad.add("权限未授予 " + p);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        sb.append("车控自检（只读）\n");
+        sb.append(bad.isEmpty() ? "■ 通道齐全 ✅\n"
+                : ("■ 有 " + bad.size() + " 项问题 ❌\n"));
+        for (String b : bad) {
+            sb.append("  · ").append(b).append('\n');
+        }
+
+        sb.append("\n当前值：\n");
+        sb.append("  空调运行 ").append(acOn() ? "开" : "关").append('\n');
+        int t = acTempRead();
+        sb.append("  主驾温度 ").append(t == AC_READ_FAIL ? "读不到" : (t + "℃")).append('\n');
+        sb.append("  保电状态 ").append(socSaveLabel()).append('\n');
+        sb.append("  陡坡缓降 ").append(hdcLabel()).append('\n');
+        sb.append("  门锁 ").append(getLabel(SETTING, "getDoorLock", 0)).append('\n');
+        sb.append("  转向助力 ").append(getLabel(SETTING, "getSteerAssis", 0)).append('\n');
+        sb.append("  能量回馈 ").append(getLabel(SETTING, "getEnergyFeedback", 0)).append('\n');
+        sb.append("  主驾加热 ").append(getLabel(SETTING, "getSeatHeatingState", 1, 1)).append('\n');
+        sb.append("  主驾通风 ").append(getLabel(SETTING, "getSeatVentilatingState", 1, 1)).append('\n');
+        sb.append("  氛围灯亮度 ").append(getLabel(SETTING, "getIALBrightness", 0)).append('\n');
+        sb.append("  氛围灯颜色 ").append(getLabel(SETTING, "getIALColor", 0)).append('\n');
+        sb.append("  仪表亮度 ").append(getLabel(INSTRUMENT, "getBacklightBrightness", 0)).append('\n');
+        sb.append("  天窗开度 ").append(getLabel(BODY, "getWindowOpenPercent", 1, 5)).append('\n');
+        sb.append("  遮阳帘开度 ").append(getLabel(BODY, "getWindowOpenPercent", 1, 6)).append('\n');
+        sb.append("  尾门电动模式 ").append(getLabel(SETTING, "getBackDoorElectricMode", 0)).append('\n');
+        return sb.toString();
+    }
+
+    private static String socSaveLabel() {
+        int st = socSaveState();
+        return st == 2 ? "强制保电" : (st == 1 ? "智能保电" : (st == 0 ? "读不到" : ("未知 " + st)));
+    }
+
+    /**
+     * feature id 是否在该设备的白名单里（BYDAutoDeviceFeaturesMap.getFeatureIdsFromDevice）。
+     * AbsBYDAutoDevice.set 就是拿这个集合做闸门：不在里面直接返回 0x80000008，不下发。
+     *
+     * @return null 表示查不到（老固件没有这个 API），true/false 才是结论
+     */
+    private static Boolean whitelisted(String devCls, int featureId) {
+        Object dev = device(devCls);
+        if (dev == null) {
+            return null;
+        }
+        try {
+            Object typeObj = dev.getClass().getMethod("getDevicetype").invoke(dev);
+            int type = toInt(typeObj);
+            Class<?> map = Class.forName("android.hardware.bydauto.BYDAutoDeviceFeaturesMap");
+            Method m = map.getMethod("getFeatureIdsFromDevice", int.class);
+            Object set = m.invoke(null, Integer.valueOf(type));
+            if (!(set instanceof java.util.Set)) {
+                return null;
+            }
+            return Boolean.valueOf(((java.util.Set<?>) set).contains(Integer.valueOf(featureId)));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String hdcLabel() {
+        int st = hdcState();
+        return st == 1 ? "开" : (st == 0 ? "关" : (st == 2 ? "无效" : "读不到"));
+    }
+
+    /** 读一个 getter 并转成字符串；args 用于带参数的 getter（通道验证页也用它显示回读值） */
+    static String getLabel(String devCls, String method, int argc, int... args) {
+        Object dev = device(devCls);
+        if (dev == null) {
+            return "设备缺失";
+        }
+        Method m = find(dev.getClass(), method, argc);
+        if (m == null) {
+            return "方法缺失";
+        }
+        try {
+            Object[] a = new Object[argc];
+            for (int i = 0; i < argc; i++) {
+                a[i] = Integer.valueOf(i < args.length ? args[i] : 0);
+            }
+            return String.valueOf(m.invoke(dev, a));
+        } catch (Throwable t) {
+            return "读取失败";
+        }
+    }
+
     /** 车型能力探测：类是否存在 + 全部方法签名 + 关键常量值，用于回传适配 */
     static String probe() {
         StringBuilder sb = new StringBuilder();
-        sb.append("BYD SDK 探测\n");
+        // 先给结论：我们依赖的通道/常量/权限有没有缺；再看全量方法清单
+        sb.append(selfCheck()).append('\n');
+        sb.append("BYD SDK 全量探测\n");
         String[] all = {AC, BODY, LIGHT, DOOR, SETTING, MEDIA, GEARBOX, ENERGY,
                 PANO, ADAS, POWER, STAT, CHARGER, SPECIAL};
         for (String cls : all) {

@@ -457,6 +457,11 @@ private fun MainActivity.ToolsCard() {
         AppDivider()
         NavRow("车控能力探测", "列出这台车 BYD SDK 支持的车控接口") { push(SdkScreen()) }
         AppDivider()
+        NavRow(
+            "通道验证（可直接触发）",
+            "每个车控点一下就执行并回读：天窗/遮阳帘/座椅/氛围灯/后备箱/锁车/保电/陡坡缓降/360…"
+        ) { push(CarTestScreen()) }
+        AppDivider()
         NavRow("车控功能清单", "这台车能写的全部功能常量，点一下可试执行") { push(FeatureListScreen()) }
         AppDivider()
         NavRow("车机探针", "采集系统/语音白名单/无障碍/模块/TTS 日志，可复制或存 Download") { push(ProbeScreen()) }
@@ -698,6 +703,146 @@ fun MainActivity.SdkScreenUi(s: SdkScreen) {
         "结果已同时写入运行日志。把日志发回即可按你的车型补齐车控指令。",
         Modifier.padding(start = 6.dp, top = 10.dp)
     )
+}
+
+// ================= 通道验证（可直接触发） =================
+
+/**
+ * 通道验证页：把每个车控做成「点一下就真的执行」的按钮，执行完立刻回读。
+ *
+ * <p>和「车控能力探测」互补：那边只读（验通道在不在），这边真下发（验按下去有没有用）。
+ * 判断口径：`✅ 已下发` 只代表 SDK 收下了；后面「回读 X」才是车机当前状态 ——
+ * 回读没变化 = 车机没执行（电源档位 / 钥匙 / 本车没这配置）。
+ */
+@Composable
+fun MainActivity.CarTestUi(s: CarTestScreen) {
+    val pal = LocalPal.current
+    tick.value
+    val items = CarTest.items()
+    AppCard {
+        SectionText("怎么用")
+        Text(
+            "点一下就真的动这台车。带 ⚠ 的会先确认一次。\n" +
+                "「已下发」＝SDK 收下了；后面「回读」才是车机实际值，回读没变就是没执行。",
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            fontSize = 13.sp, lineHeight = 19.sp, color = pal.sub.c()
+        )
+        Text(
+            "已试 " + (CarTest.okCount() + CarTest.badCount()) + " 次 ｜ 成功 "
+                + CarTest.okCount() + " ｜ 失败 " + CarTest.badCount(),
+            modifier = Modifier.padding(start = 14.dp, bottom = 8.dp),
+            fontSize = 12.sp, color = pal.muted.c()
+        )
+        DpButton("清空结果", false, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
+            CarTest.clear()
+            tick.intValue++
+        }
+    }
+    items.groupBy { it.group }.forEach { (group, list) ->
+        AppCard {
+            SectionText(group)
+            list.forEachIndexed { i, item ->
+                if (i > 0) AppDivider()
+                CarTestRow(item)
+            }
+        }
+    }
+    HintText(
+        "想让某个通道变成按键动作，去首页「添加按键」→ 动作里搜同名指令即可（例如「陡坡缓降开」）。",
+        Modifier.padding(start = 6.dp, top = 6.dp)
+    )
+}
+
+@Composable
+private fun MainActivity.CarTestRow(item: CarTest.Item) {
+    val pal = LocalPal.current
+    var v by remember(item.label) { mutableIntStateOf(item.def) }
+    val last = CarTest.lastOf(item.label)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.label + (if (item.danger) "  ⚠" else ""),
+                    fontSize = 15.sp, color = pal.text.c()
+                )
+                Text(item.channel, fontSize = 11.sp, color = pal.muted2.c())
+            }
+            when (item.kind) {
+                "act" -> DpButton("执行", false) { fireCarTest(item, item.def) }
+                "sw" -> Row {
+                    DpChip("关", v == 0) { v = 0; fireCarTest(item, 0) }
+                    DpChip("开", v == 1, Modifier.padding(start = 8.dp)) {
+                        v = 1
+                        fireCarTest(item, 1)
+                    }
+                }
+                else -> {
+                    val span = item.max - item.min
+                    if (span <= 6) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            for (x in item.min..item.max) {
+                                DpChip(
+                                    x.toString(), v == x,
+                                    if (x == item.min) Modifier else Modifier.padding(start = 6.dp)
+                                ) {
+                                    v = x
+                                    fireCarTest(item, x)
+                                }
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            DpChip("−", false) { if (v > item.min) v-- }
+                            Text(
+                                v.toString(),
+                                Modifier.padding(horizontal = 10.dp),
+                                fontSize = 16.sp, color = pal.text.c()
+                            )
+                            DpChip("+", false) { if (v < item.max) v++ }
+                            DpButton("执行", false, Modifier.padding(start = 10.dp)) {
+                                fireCarTest(item, v)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (last.isNotEmpty()) {
+            Text(
+                last,
+                modifier = Modifier.padding(top = 4.dp),
+                fontSize = 12.sp, lineHeight = 16.sp,
+                color = if (last.startsWith("✅")) pal.ok.c() else pal.warn.c()
+            )
+        }
+    }
+}
+
+/** 执行一条通道；危险动作先确认 */
+private fun MainActivity.fireCarTest(item: CarTest.Item, value: Int) {
+    if (!item.danger) {
+        execCarTest(item, value)
+        return
+    }
+    confirm(
+        "确认执行「" + item.label + "」",
+        "这会真的动车上的「" + item.label + "」，确定试一下吗？",
+        "确认执行"
+    ) {
+        execCarTest(item, value)
+    }
+}
+
+private fun MainActivity.execCarTest(item: CarTest.Item, value: Int) {
+    val ok = item.exec(value)
+    tick.intValue++
+    DpadAvcService.toast(item.label + if (ok) "：已下发" else "：失败（看日志）")
 }
 
 @Composable
@@ -1929,7 +2074,8 @@ fun MainActivity.CmdSetListScreenUi(s: CmdSetListScreen) {
                         )
                     }
                     Text(
-                        if (s.sink == null) "›" else "引用",
+                        // 管理模式下明确写「编辑」：点行就是进编辑页，改完替换在原位置
+                        if (s.sink == null) "编辑" else "引用",
                         fontSize = 15.sp,
                         color = if (s.sink == null) pal.muted2.c() else pal.accent.c()
                     )

@@ -51,7 +51,16 @@ MUST_STRINGS = [
     "ENGINE_VOICE_SIMULATOR_STATE_SET",
     "INSTRUMENT_CLEAR_MILEAGE1_SET",
     "SET_FRONT_LEFT_SEAT_MASSAGE_MODE_SET",
-    "AC_MAIN_DRIVE_SEAT_",
+    # 座椅/尾门/氛围灯/陡坡缓降改为「设备方法」通道（老的 AC_*_SEAT_*_LEVEL_SET 在本 ROM 不存在）
+    "setSeatHeatingState",
+    "setSeatVentilatingState",
+    "voiceCtlBackDoor",
+    "setIALBrightness",
+    "setHDCState",
+    "voiceCtlMoonRoof",
+    "setSunshadeState",
+    # 启动 360 走显式 Activity（288 键值拉不起界面）
+    "com.byd.avc.AutoVideoActivity",
     # 指令库分组与关键指令
     "车控·舒适",
     "智能保电",
@@ -64,6 +73,7 @@ MUST_STRINGS = [
     "把全部常量写入日志",
     # App 内探针
     "车机探针",
+    "通道验证",
     "dex_bytes",
     "dpadavc-probe.txt",
 ]

@@ -334,10 +334,24 @@ public final class Cmd {
             return BydCar.socTarget(num(arg, 25));
         }
         if ("氛围灯色".equals(h) || "氛围灯颜色".equals(h)) {
-            return BydCar.featureByName("氛围灯颜色", num(arg, 1));
+            return BydCar.ialColor(num(arg, 1));
         }
         if ("氛围灯亮度".equals(h)) {
-            return BydCar.featureByName("氛围灯亮度", num(arg, 5));
+            return BydCar.ialBrightness(num(arg, 3));
+        }
+        if ("氛围灯区域".equals(h)) {
+            String a = arg.trim();
+            int area = (a.startsWith("前")) ? 1 : (a.startsWith("后")) ? 2 : 3;
+            return BydCar.ialArea(area);
+        }
+        if ("天窗开度".equals(h)) {
+            return BydCar.moonRoofPercent(num(arg, 50));
+        }
+        if ("遮阳帘开度".equals(h)) {
+            return BydCar.sunshadePercent(num(arg, 50));
+        }
+        if ("后备箱高度".equals(h)) {
+            return BydCar.backDoorHeight(num(arg, 80));
         }
         if ("能量回馈".equals(h) || "回馈".equals(h)) {
             return BydCar.energyFeedback(!("较大".equals(arg) || "大".equals(arg)));
@@ -533,6 +547,22 @@ public final class Cmd {
         if ("关后备箱".equals(s) || "后备箱关".equals(s)) {
             return sayOk(ctx, BydCar.backDoor(false), "后备箱关");
         }
+        if ("停后备箱".equals(s) || "后备箱暂停".equals(s)) {
+            return sayOk(ctx, BydCar.backDoorStop(), "后备箱暂停");
+        }
+        if ("陡坡缓降开".equals(s) || "开陡坡缓降".equals(s)
+                || "打开缓降".equals(s) || "缓降开".equals(s)) {
+            return sayOk(ctx, BydCar.hdc(true), "陡坡缓降开");
+        }
+        if ("陡坡缓降关".equals(s) || "关陡坡缓降".equals(s)
+                || "关闭缓降".equals(s) || "缓降关".equals(s)) {
+            return sayOk(ctx, BydCar.hdc(false), "陡坡缓降关");
+        }
+        if ("陡坡缓降".equals(s) || "陡坡缓降切换".equals(s)) {
+            int hdcState = BydCar.hdcState();
+            return sayOk(ctx, BydCar.hdc(hdcState != 1),
+                    hdcState != 1 ? "陡坡缓降开" : "陡坡缓降关");
+        }
         if ("里程1清零".equals(s)) {
             return sayOk(ctx, BydCar.clearMileage(1), "里程 1 已清零");
         }
@@ -580,7 +610,11 @@ public final class Cmd {
         }
         if ("启动360".equals(s) || "打开360".equals(s) || "360影像".equals(s)
                 || "全景影像".equals(s)) {
-            CmdRun.key(288);
+            // 288 只是「全景影像键」的键值，AVC 收到它不会拉界面（它内部认 294 也不认 288）。
+            // 正确做法是显式启动 com.byd.avc/.AutoVideoActivity，失败再退按键。
+            if (!CmdRun.avcLaunch(ctx)) {
+                CmdRun.avcLaunchByKey();
+            }
             return true;
         }
         if ("360前视循环".equals(s) || "前视循环".equals(s)) {
@@ -624,25 +658,25 @@ public final class Cmd {
             return BydCar.windowAll(2);
         }
         if ("打开天窗".equals(s)) {
-            return BydCar.featureByName("天窗", 100);
+            return sayOk(ctx, BydCar.moonRoof(true), "天窗打开");
         }
         if ("关闭天窗".equals(s) || "仅关天窗".equals(s)) {
-            return BydCar.featureByName("天窗", 0);
+            return sayOk(ctx, BydCar.moonRoof(false), "天窗关闭");
         }
         if ("天窗透气".equals(s)) {
-            return BydCar.featureByName("天窗", 20);
+            return sayOk(ctx, BydCar.moonRoofVent(), "天窗透气");
         }
         if ("开遮阳帘".equals(s)) {
-            return BydCar.featureByName("遮阳帘", 100);
+            return sayOk(ctx, BydCar.sunshade(true), "遮阳帘收起");
         }
         if ("关遮阳帘".equals(s)) {
-            return BydCar.featureByName("遮阳帘", 0);
+            return sayOk(ctx, BydCar.sunshade(false), "遮阳帘展开");
         }
         if ("开氛围灯".equals(s) || "氛围灯开".equals(s)) {
-            return BydCar.featureByName("氛围灯亮度", 8);
+            return sayOk(ctx, BydCar.ialBrightness(3), "氛围灯开");
         }
         if ("关氛围灯".equals(s) || "氛围灯关".equals(s)) {
-            return BydCar.featureByName("氛围灯亮度", 0);
+            return sayOk(ctx, BydCar.ialBrightness(0), "氛围灯关");
         }
         if ("运动模式".equals(s) || "SPORT模式".equals(s)) {
             return switchMode(ctx, "SPORT", "运动模式");

@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
         cancel: String = "取消",
         content: @Composable ColumnScope.() -> Unit
     ) {
-        sheet = SheetSpec(title, cancel, content)
+        sheet = SheetSpec(title, cancel, true, content)
     }
 
     fun closeSheet() {
@@ -953,6 +953,7 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
             is TestScreen -> TestScreenUi(s)
             is LogScreen -> LogScreenUi(s)
             is SdkScreen -> SdkScreenUi(s)
+            is CarTestScreen -> CarTestUi(s)
             is FeatureListScreen -> FeatureListScreenUi(s)
             is ProbeScreen -> ProbeScreenUi(s)
             is TapPickScreen -> TapPickScreenUi(s)
@@ -974,6 +975,12 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
 class SheetSpec(
     val title: String,
     val cancel: String,
+    /**
+     * true：内容放在 verticalScroll 里（普通文字/表单弹窗）。
+     * false：内容自带滚动（列表型，如选应用弹窗的 LazyColumn）——
+     * 嵌套同轴滚动会把子项约束变成无限，LazyColumn/weight 会失效。
+     */
+    val scroll: Boolean = true,
     val content: @Composable ColumnScope.() -> Unit
 )
 
@@ -1018,6 +1025,10 @@ class LogScreen : Screen() {
 
 class SdkScreen : Screen() {
     override val title = "车控能力探测"
+}
+
+class CarTestScreen : Screen() {
+    override val title = "通道验证"
 }
 
 class FeatureListScreen : Screen() {
@@ -1192,20 +1203,51 @@ class SetCmdScreen(val orig: CmdBook.Set?) :
 
     override fun onSave(act: MainActivity, cmd: String) {
         val n = nameDraft.trim()
-        val all = CmdBook.load(act)
+        val all = CmdBook.load(act).toMutableList()
+        val oldName = orig?.name
         var replaced = false
         for (i in all.indices) {
             val old = all[i].name
-            if (old == n || (orig != null && old == orig.name)) {
+            // 先按「新名字」命中，再按「原名」命中：改名时替换到原位置，不新增、不移到末尾
+            if (old == n || (oldName != null && old == oldName)) {
                 all[i] = CmdBook.Set(n, cmd)
                 replaced = true
                 break
             }
         }
         if (!replaced) all.add(CmdBook.Set(n, cmd))
+        // 改名后把所有引用一起换掉：按键动作串里的「指令集:旧名」，以及其它指令集正文里的引用。
+        // 不换的话，改个名字就会让所有引用指向一个不存在的指令集。
+        if (oldName != null && oldName != n) {
+            val from = "指令集:" + oldName
+            val to = "指令集:" + n
+            var touched = 0
+            for (s in all) {
+                val b = s.body ?: ""
+                if (b.contains(from)) {
+                    s.body = b.replace(from, to)
+                    touched++
+                }
+            }
+            val cfgNow = KeyConfig.load(act)
+            for (r in cfgNow.rules.values) {
+                r.single = swapRef(r.single, from, to) ?: r.single
+                r.dbl = swapRef(r.dbl, from, to) ?: r.dbl
+                r.lng = swapRef(r.lng, from, to) ?: r.lng
+            }
+            KeyConfig.save(act, cfgNow)
+            if (touched > 0) DpadAvcService.toast("已同步更新 " + touched + " 个指令集里的引用")
+        }
         CmdBook.save(act, all)
+        act.tick.intValue++   // 列表要立刻刷新（否则改名后还显示旧名字）
         DpadAvcService.toast("已保存「$n」")
         act.pop()
+    }
+
+    /** 引用替换：没命中返回 null，命中返回新串 */
+    private fun swapRef(s: String?, from: String, to: String): String? {
+        if (s == null || !s.contains(from)) return null
+        return s.replace(from, to)
     }
 }
 

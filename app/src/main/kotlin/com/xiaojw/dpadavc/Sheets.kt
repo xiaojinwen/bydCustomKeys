@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -84,8 +88,17 @@ fun MainActivity.DialogHost() {
                 .clickable { closeSheet() },
             contentAlignment = Alignment.Center
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val maxH = maxHeight * 0.9f
+            // 注意 contentAlignment：BoxWithConstraints 默认是 TopStart，
+            // 少写这一行弹窗就跑到左上角去了（之前就是这么错的）。
+            BoxWithConstraints(
+                Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                // 上限取「整屏 90%」和「键盘让位后的可用高度」里更小的那个：
+                // 键盘弹出来时弹窗缩到刚好占满可用空间（列表还能滚动），
+                // 键盘收起时又不会长得比 0.9 屏还高。
+                val fullH = LocalConfiguration.current.screenHeightDp.dp * 0.9f
+                val maxH = if (maxHeight == Dp.Infinity) fullH else minOf(fullH, maxHeight - 8.dp)
                 Column(
                     Modifier
                         .widthIn(max = 920.dp)
@@ -101,13 +114,25 @@ fun MainActivity.DialogHost() {
                         .padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 6.dp)
                 ) {
                     SectionText(spec.title)
-                    Column(
-                        Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = 4.dp, end = 4.dp, bottom = 6.dp)
-                    ) {
-                        spec.content(this)
+                    if (spec.scroll) {
+                        Column(
+                            Modifier
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 4.dp, end = 4.dp, bottom = 6.dp)
+                        ) {
+                            spec.content(this)
+                        }
+                    } else {
+                        // 列表型内容（选应用）：不能套 verticalScroll —— 那会把子项的
+                        // 高度约束变成无限，LazyColumn/weight 直接失效甚至崩（同轴嵌套滚动）。
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .padding(start = 4.dp, end = 4.dp, bottom = 6.dp)
+                        ) {
+                            spec.content(this)
+                        }
                     }
                     AppDivider()
                     DpButton(spec.cancel, false, Modifier.padding(top = 10.dp), textColor = pal.sub) {
@@ -126,11 +151,11 @@ fun MainActivity.showAppChooser(
     withHidden: Boolean,
     onPick: (String, String) -> Unit
 ) {
-    sheet = SheetSpec(title, "取消") { AppChooserContent(withHidden, onPick) }
+    sheet = SheetSpec(title, "取消", scroll = false) { AppChooserContent(withHidden, onPick) }
 }
 
 @Composable
-private fun AppChooserContent(withHidden: Boolean, onPick: (String, String) -> Unit) {
+private fun ColumnScope.AppChooserContent(withHidden: Boolean, onPick: (String, String) -> Unit) {
     val act = MainActivity.instance ?: return
     var query by remember { mutableStateOf("") }
     val apps = remember(withHidden) { act.allApps(withHidden) }
@@ -138,6 +163,8 @@ private fun AppChooserContent(withHidden: Boolean, onPick: (String, String) -> U
     val matched = if (q.isEmpty()) apps else apps.filter {
         it[0].lowercase().contains(q) || it[1].lowercase().contains(q)
     }
+    // 搜索框固定、列表吃满剩余高度（LazyColumn）：键盘弹出后只是列表变矮 + 内部滚动，
+    // 不会再出现「列表被压成一条」或者整块被顶到弹窗外面。
     AppInput(
         "搜索应用名或包名", query, { query = it },
         Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)
@@ -149,25 +176,33 @@ private fun AppChooserContent(withHidden: Boolean, onPick: (String, String) -> U
             fontSize = 13.sp, color = LocalPal.current.muted.c()
         )
     } else {
-        matched.take(40).forEachIndexed { i, app ->
-            if (i > 0) AppDivider()
-            RowItem(onClick = {
-                MainActivity.instance?.closeSheet()
-                onPick(app[1], app[0])
-            }) {
-                Column(Modifier.weight(1f)) {
-                    Text(app[0], fontSize = 15.sp, color = LocalPal.current.text.c())
-                    Text(app[1], fontSize = 12.sp, color = LocalPal.current.muted.c())
+        val shown = matched.take(40)
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            // weight 需要父约束有界；上面 Column 已被 heightIn(max) 收住，这里才有真实高度
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(shown) { i, app ->
+                    if (i > 0) AppDivider()
+                    RowItem(onClick = {
+                        MainActivity.instance?.closeSheet()
+                        onPick(app[1], app[0])
+                    }) {
+                        Column(Modifier.weight(1f)) {
+                            Text(app[0], fontSize = 15.sp, color = LocalPal.current.text.c())
+                            Text(app[1], fontSize = 12.sp, color = LocalPal.current.muted.c())
+                        }
+                        Text("›", fontSize = 18.sp, color = LocalPal.current.muted2.c())
+                    }
                 }
-                Text("›", fontSize = 18.sp, color = LocalPal.current.muted2.c())
+                if (matched.size > 40) {
+                    item {
+                        Text(
+                            "还有 " + (matched.size - 40) + " 个，输入关键词缩小范围",
+                            modifier = Modifier.padding(start = 10.dp, top = 10.dp),
+                            fontSize = 12.sp, color = LocalPal.current.muted.c()
+                        )
+                    }
+                }
             }
-        }
-        if (matched.size > 40) {
-            Text(
-                "还有 " + (matched.size - 40) + " 个，输入关键词缩小范围",
-                modifier = Modifier.padding(start = 10.dp, top = 10.dp),
-                fontSize = 12.sp, color = LocalPal.current.muted.c()
-            )
         }
     }
 }
