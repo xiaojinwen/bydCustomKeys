@@ -26,6 +26,10 @@ final class CmdRun {
     private static boolean ttsBroken;
     /** init 是异步的，还没就绪时要说的话先存在这 */
     private static String pendingText;
+    /** 选中的标准 TTS 引擎包名（null = 系统默认引擎） */
+    private static String ttsEnginePkg;
+    /** 上一次实际走的通道：relay / std:<pkg> / toast */
+    private static String lastPath = "";
 
     private CmdRun() {
     }
@@ -452,10 +456,165 @@ final class CmdRun {
             return;
         }
         if (BydTts.speak(App.ctx(), text)) {
+            lastPath = "小迪·" + BydTts.lastRoute();
             armTtsIdle();
             return;
         }
+        lastPath = "标准 TTS";
         speakSystem(text);
+    }
+
+    /** 只走小迪私有通道（relay），用于「语音」诊断逐条验证 */
+    static boolean speakPrivate(String text) {
+        boolean ok = BydTts.speakAidlOnly(App.ctx(), text);
+        lastPath = ok ? ("小迪·" + BydTts.lastRoute()) : "relay 不可用";
+        if (ok) {
+            armTtsIdle();
+        }
+        return ok;
+    }
+
+    /** 只走底包的 MAP_TTS 广播（root 发），用于「语音」诊断逐条验证 */
+    static boolean speakBroadcastOnly(String text) {
+        boolean ok = BydTts.speakBroadcast(App.ctx(), text);
+        lastPath = ok ? "小迪·广播（MAP_TTS）" : "广播通道不可用";
+        if (ok) {
+            armTtsIdle();
+        }
+        return ok;
+    }
+
+    /** 只走标准 TTS（会自动挑车上的 BYD / 思必驰引擎） */
+    static boolean speakStdOnly(String text) {
+        lastPath = "标准 TTS";
+        speakSystem(text);
+        return ttsReady || pendingText != null;
+    }
+
+    /** 引擎清单缓存：查 PMS 是 binder 调用，别每次渲染都查 */
+    private static String[] enginesCache;
+
+    /** 车上所有标准 TTS 引擎的包名（查 TTS_SERVICE，不用先建实例） */
+    static String[] ttsEngines() {
+        if (enginesCache != null) {
+            return enginesCache;
+        }
+        Context c = App.ctx();
+        if (c == null) {
+            return new String[0];
+        }
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        try {
+            Intent probe = new Intent("android.intent.action.TTS_SERVICE");
+            List<ResolveInfo> ris = c.getPackageManager().queryIntentServices(probe, 0);
+            if (ris != null) {
+                for (ResolveInfo ri : ris) {
+                    if (ri.serviceInfo == null || ri.serviceInfo.packageName == null) {
+                        continue;
+                    }
+                    String p = ri.serviceInfo.packageName;
+                    if (!out.contains(p)) {
+                        out.add(p);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("列 TTS 引擎失败: " + t);
+        }
+        enginesCache = out.toArray(new String[0]);
+        return enginesCache;
+    }
+
+    /**
+     * 挑最像「小迪」的标准引擎：优先 autovoice / aispeech（思必驰就是小迪的语音供应商），
+     * 其次任何带 byd 的包。挑不到就返回 null（用系统默认引擎）。
+     */
+    private static String pickTtsEngine() {
+        String[] all = ttsEngines();
+        String byd = null;
+        for (String p : all) {
+            String s = p.toLowerCase(Locale.US);
+            if (s.contains("autovoice") || s.contains("aispeech")) {
+                return p;
+            }
+            if (byd == null && s.contains("byd")) {
+                byd = p;
+            }
+        }
+        return byd;
+    }
+
+    /** 语音通道体检：给「通道验证 → 语音」和日志用 */
+    static String ttsReport() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("小迪 AIDL 通道 ").append(BydTts.ready() ? "可用" : "不可用");
+        sb.append("（").append(BydTts.state()).append("）\n");
+        sb.append("底包广播 com.byd.autovoice.MAP_TTS：")
+                .append(BydTts.broadcastState()).append('\n');
+        sb.append("标准引擎 ").append(ttsEnginePkg == null ? "系统默认" : ttsEnginePkg);
+        sb.append(" ｜ 就绪=").append(ttsReady).append('\n');
+        String[] all = ttsEngines();
+        sb.append("车上 TTS 引擎：");
+        if (all.length == 0) {
+            sb.append("未发现");
+        } else {
+            for (int i = 0; i < all.length; i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(all[i]);
+            }
+        }
+        if (lastPath.length() > 0) {
+            sb.append("\n上次走：").append(lastPath);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 预热标准 TTS（不播报）：开机就把引擎准备好，并在日志里登记「车上有哪些 TTS 引擎、
+     * 选中的是哪个」——排查「小迪不响」时第一眼就能看出是通道问题还是引擎缺失。
+     */
+    static void prewarmStdTts() {
+        if (tts != null || ttsBroken || App.ctx() == null) {
+            return;
+        }
+        if (ttsEnginePkg == null) {
+            ttsEnginePkg = pickTtsEngine();
+        }
+        final String eng = ttsEnginePkg;
+        DpadAvcService.logStatic("标准 TTS 引擎清单: "
+                + java.util.Arrays.toString(ttsEngines())
+                + " / 选中: " + (eng == null ? "系统默认" : eng));
+        try {
+            tts = new TextToSpeech(App.ctx(), new TextToSpeech.OnInitListener() {
+                @Override
+                public void onInit(int status) {
+                    ttsReady = status == TextToSpeech.SUCCESS;
+                    DpadAvcService.logStatic("标准 TTS 预热 status=" + status
+                            + " engine=" + (eng == null ? "默认" : eng));
+                    if (!ttsReady) {
+                        try {
+                            tts.shutdown();
+                        } catch (Throwable ignored) {
+                        }
+                        tts = null;
+                        if (eng != null) {
+                            ttsEnginePkg = null;   // 下次退回系统默认引擎
+                        } else {
+                            ttsBroken = true;
+                        }
+                        return;
+                    }
+                    try {
+                        tts.setLanguage(Locale.CHINA);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, eng);
+        } catch (Throwable t) {
+            DpadAvcService.logStatic("标准 TTS 预热失败: " + t);
+        }
     }
 
     /** 系统 TTS：init 是异步的，先把要说的话存着，就绪后再念，不再直接丢掉 */
@@ -467,14 +626,35 @@ final class CmdRun {
             }
             if (tts == null) {
                 pendingText = text;
+                if (ttsEnginePkg == null) {
+                    ttsEnginePkg = pickTtsEngine();
+                    DpadAvcService.logStatic("标准 TTS 选择引擎: "
+                            + (ttsEnginePkg == null ? "系统默认" : ttsEnginePkg));
+                }
+                final String engineForThisTry = ttsEnginePkg;
                 tts = new TextToSpeech(App.ctx(), new TextToSpeech.OnInitListener() {
                     @Override
                     public void onInit(int status) {
                         ttsReady = status == TextToSpeech.SUCCESS;
-                        DpadAvcService.logStatic("TTS init status=" + status + " ready=" + ttsReady);
+                        DpadAvcService.logStatic("TTS init status=" + status + " ready=" + ttsReady
+                                + " engine=" + (engineForThisTry == null ? "默认" : engineForThisTry));
                         String p = pendingText;
                         pendingText = null;
                         if (!ttsReady) {
+                            if (engineForThisTry != null) {
+                                // 指定的 BYD 引擎初始化失败 → 退回系统默认引擎再试一次
+                                DpadAvcService.logStatic("指定引擎不可用，退回系统默认");
+                                try {
+                                    tts.shutdown();
+                                } catch (Throwable ignored) {
+                                }
+                                tts = null;
+                                ttsEnginePkg = null;
+                                if (p != null) {
+                                    speakSystem(p);
+                                }
+                                return;
+                            }
                             ttsBroken = true;
                             DpadAvcService.logStatic("TTS 引擎不可用，播报降级为提示");
                             if (p != null) {
@@ -494,7 +674,7 @@ final class CmdRun {
                             }
                         }
                     }
-                });
+                }, engineForThisTry);
                 return;
             }
             if (ttsReady) {

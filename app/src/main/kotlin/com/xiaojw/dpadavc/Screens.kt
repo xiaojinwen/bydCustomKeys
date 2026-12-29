@@ -354,8 +354,7 @@ private fun MainActivity.summary(r: KeyConfig.Rule): String {
 
 /** 包名 → 应用名（allApps 缓存里找，找不到显示包名） */
 fun MainActivity.pkgLabel(pkg: String): String {
-    for (a in allApps(true)) if (a[1] == pkg) return a[0]
-    return pkg
+    return labelOfPkg(pkg)
 }
 
 // ================= 生效应用多选 =================
@@ -818,13 +817,23 @@ private fun MainActivity.CarTestRow(item: CarTest.Item) {
                             }
                         }
                     } else {
-                        DpChip("−", false) { if (v > item.min) v-- }
+                        // 大范围给个步长，不然 0~100 要按 100 下
+                        val step = when {
+                            span >= 80 -> 10
+                            span >= 40 -> 5
+                            else -> 1
+                        }
+                        DpChip("−", false) {
+                            if (v > item.min) v = (v - step).coerceAtLeast(item.min)
+                        }
                         Text(
                             v.toString(),
                             Modifier.padding(horizontal = 12.dp),
                             fontSize = 16.sp, color = pal.text.c()
                         )
-                        DpChip("+", false) { if (v < item.max) v++ }
+                        DpChip("+", false) {
+                            if (v < item.max) v = (v + step).coerceAtMost(item.max)
+                        }
                         DpChip("执行", true, Modifier.padding(start = 12.dp)) {
                             fireCarTest(item, v)
                         }

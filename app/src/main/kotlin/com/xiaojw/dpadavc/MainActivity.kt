@@ -597,6 +597,23 @@ class MainActivity : ComponentActivity(), KeyBus.Listener {
 
     // ---------------- 应用清单（应用选择器数据源） ----------------
 
+    // 包名 -> 应用名 的索引。以前 pkgLabel() 是线性扫 allApps()，
+    // 首页每条按键规则要查 4 个包名，规则一多就是 O(规则数 × 应用数) 的字符串比较。
+    private var pkgLabelSrc: List<Array<String>>? = null
+    private var pkgLabelMap: HashMap<String, String>? = null
+
+    /** O(1) 查应用名；查不到返回包名本身 */
+    fun labelOfPkg(pkg: String): String {
+        val apps = allApps(true)
+        if (pkgLabelMap == null || pkgLabelSrc !== apps) {
+            val m = HashMap<String, String>(apps.size * 2)
+            for (a in apps) m[a[1]] = a[0]
+            pkgLabelMap = m
+            pkgLabelSrc = apps
+        }
+        return pkgLabelMap!![pkg] ?: pkg
+    }
+
     fun allApps(withHidden: Boolean): List<Array<String>> {
         if (!withHidden && appLauncherCache != null) return appLauncherCache!!
         if (withHidden && appAllCache != null) return appAllCache!!

@@ -55,8 +55,25 @@ public final class TtsRelay extends Service {
     private static final String DESC_ENGINE = "com.byd.autovoice.service.tts.BydTtsEngine";
     /** TtsEngineManager.u(String) —— 取引擎（onTransact code==1） */
     private static final int TX_GET_ENGINE = 1;
-    /** BydTtsEngine.s(String, Bundle) —— 开始播报（onTransact code==4） */
-    private static final int TX_START_TTS = 4;
+
+    /**
+     * BydTtsEngine 的事务码，按 ROM 反编译真值排（不是猜的）：
+     * <pre>
+     *   FusionUI-13 / 2511（com.byd.autovoice.service.b.a 的 onTransact）：
+     *     1 = k(String, Listener)   注册监听
+     *     2 = w(String, Listener)   注销监听
+     *     3 = s(String, Bundle)     ★ beginVoice —— 开始播报
+     *     4 = y(String)             stopTts —— 停止
+     *     5 = m(String)             openConnection
+     *     6 = j(String, Bundle)     setParams
+     * </pre>
+     * 老代码把 4 当成「开始播报」，实际每次都发成了 stopTts —— 这就是小迪一直不响的原因。
+     * 这里默认发 3，并靠「回复里有没有附加负载」自动识别：s()/j() 会额外写 int+Bundle，
+     * 而 y()/m() 只写 writeNoException（4 字节），所以能分辨出打中的是哪个。
+     */
+    private static final int[] SPEAK_CODES = {3, 4};
+    /** 试出来的可用事务码（默认 3，命中 4 说明是另一版 ROM） */
+    private static volatile int speakCode = 3;
 
     private static volatile IBinder engine;
     private static volatile boolean bound;
@@ -175,24 +192,47 @@ public final class TtsRelay extends Service {
             log("engine not ready, queue: " + text);
             return;
         }
-        Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
         try {
-            data.writeInterfaceToken(DESC_ENGINE);
-            data.writeString(""); // s() 的第一个参数服务端没用到
-            Bundle b = new Bundle();
-            b.putString("pkgName", ctxPkg());
-            b.putString("ttsText", text);
-            b.putString("ttsProperty", "");
-            b.putInt("speakerId", 0);
-            data.writeBundle(b);
-            e.transact(TX_START_TTS, data, reply, 0);
-            reply.readException();
-            log("speak -> " + text);
-        } catch (Throwable t) {
-            log("speak failed: " + t);
+            for (int i = 0; i < SPEAK_CODES.length; i++) {
+                int code = i == 0 ? speakCode
+                        : (speakCode == SPEAK_CODES[0] ? SPEAK_CODES[1] : SPEAK_CODES[0]);
+                Parcel data = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken(DESC_ENGINE);
+                    data.writeString(""); // s() 的第一个参数服务端没用到
+                    Bundle b = new Bundle();
+                    b.putString("pkgName", ctxPkg());
+                    b.putString("ttsText", text);
+                    b.putString("ttsProperty", "");
+                    b.putInt("speakerId", 0);
+                    data.writeBundle(b);
+                    reply.setDataSize(0);
+                    reply.setDataPosition(0);
+                    boolean ok = e.transact(code, data, reply, 0);
+                    int size = reply.dataSize();
+                    if (ok && size > 4) {
+                        // s()/j() 会额外写 int + Bundle；y()/m() 只有 writeNoException 的 4 字节
+                        try {
+                            reply.readException();
+                        } catch (Throwable ignored) {
+                        }
+                        if (speakCode != code) {
+                            log("事务码自动纠正: " + speakCode + " -> " + code);
+                        }
+                        speakCode = code;
+                        log("speak ok code=" + code + " -> " + text);
+                        return;
+                    }
+                    log("speak code=" + code + " 未命中(ok=" + ok + ", size=" + size + ")");
+                } catch (Throwable t) {
+                    log("speak code=" + code + " 失败: " + t);
+                } finally {
+                    data.recycle();
+                }
+            }
+            log("speak 全部候选都失败: " + text);
         } finally {
-            data.recycle();
             reply.recycle();
         }
     }

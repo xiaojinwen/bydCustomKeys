@@ -224,6 +224,11 @@ public final class CarTest {
         }, new Reader() {
             public String read() { return BydCar.getLabel(BydCar.BODY, "getWindowOpenPercent", 1, 1); }
         }));
+        // 车窗百分比（目标位置写口）：本车不在白名单里就不显示这一行
+        windowPos(l, "主驾", 1);
+        windowPos(l, "副驾", 2);
+        windowPos(l, "左后", 3);
+        windowPos(l, "右后", 4);
 
         // ---- 门锁 ----
         l.add(actDanger("门锁", "上锁", "Setting.setDoorLock(1)", new Runner() {
@@ -312,6 +317,31 @@ public final class CarTest {
                 new Runner() {
                     public boolean run(int v) { return BydCar.wirelessCharge(v == 1); }
                 }, null));
+        l.add(act("能量", "EV 纯电（混动车型）", "Energy.setEnergyMode(ENERGY_MODE_EV)", new Runner() {
+            public boolean run(int v) {
+                return BydCar.energyMode(BydCar.constInt(BydCar.ENERGY, 1, "ENERGY_MODE_EV"));
+            }
+        }, new Reader() {
+            public String read() { return evLabel(); }
+        }));
+        l.add(act("能量", "强制 EV（混动车型）", "Energy.setEnergyMode(ENERGY_MODE_FORCE_EV)",
+                new Runner() {
+                    public boolean run(int v) {
+                        return BydCar.energyMode(
+                                BydCar.constInt(BydCar.ENERGY, 2, "ENERGY_MODE_FORCE_EV"));
+                    }
+                }, new Reader() {
+                    public String read() { return evLabel(); }
+                }));
+        l.add(act("能量", "HEV 混动（混动车型）", "Energy.setEnergyMode(ENERGY_MODE_HEV)",
+                new Runner() {
+                    public boolean run(int v) {
+                        return BydCar.energyMode(
+                                BydCar.constInt(BydCar.ENERGY, 3, "ENERGY_MODE_HEV"));
+                    }
+                }, new Reader() {
+                    public String read() { return evLabel(); }
+                }));
 
         // ---- 驾驶辅助 / 发动机 ----
         l.add(sw("驾驶", "陡坡缓降", "ADAS.setHDCState", new Runner() {
@@ -360,6 +390,48 @@ public final class CarTest {
                 return true;
             }
         }, null));
+
+        // ---- 语音（小迪 TTS）：三条通道分别验，看哪条在出声 ----
+        l.add(act("语音", "小迪 AIDL 通道念一句", "BydTts relay (com.byd.autovoice.tts)",
+                new Runner() {
+                    public boolean run(int v) {
+                        return CmdRun.speakPrivate("按键助手，小迪通道测试");
+                    }
+                }, new Reader() {
+                    public String read() { return CmdRun.ttsReport(); }
+                }));
+        l.add(act("语音", "底包广播念一句（MAP_TTS）",
+                "com.byd.autovoice/.broadreceiver.TTSReceiver（root 发送）", new Runner() {
+                    public boolean run(int v) {
+                        // 手动验证走「带 rc」的版本，页面下面能看到 rc 和耗时
+                        return BydTts.speakBroadcastVerified(App.ctx(), "按键助手，广播通道测试");
+                    }
+                }, new Reader() {
+                    public String read() { return CmdRun.ttsReport(); }
+                }));
+        l.add(act("语音", "标准 TTS（自动挑 BYD 引擎）", "TextToSpeech + TTS_SERVICE",
+                new Runner() {
+                    public boolean run(int v) {
+                        return CmdRun.speakStdOnly("按键助手，系统语音测试");
+                    }
+                }, new Reader() {
+                    public String read() { return CmdRun.ttsReport(); }
+                }));
+        l.add(act("语音", "自动（推荐：先私有再标准）", "CmdRun.speak", new Runner() {
+            public boolean run(int v) {
+                CmdRun.speak("按键助手，自动通道测试");
+                return true;
+            }
+        }, new Reader() {
+            public String read() { return CmdRun.ttsReport(); }
+        }));
+        l.add(act("语音", "查看语音通道状态", "TTS 诊断", new Runner() {
+            public boolean run(int v) {
+                return true;
+            }
+        }, new Reader() {
+            public String read() { return CmdRun.ttsReport(); }
+        }));
         return l;
     }
 
@@ -373,5 +445,26 @@ public final class CarTest {
                 new Runner() {
                     public boolean run(int v) { return BydCar.seatVentilate(area, v); }
                 }, null));
+    }
+
+    /** 车窗目标开度（0~100%）：SDK 没有对应设备方法，只能写 TARGET_POSITION 这个 feature */
+    private static void windowPos(List<Item> l, String who, final int area) {
+        if (!BydCar.windowPercentSupported(area)) {
+            return;
+        }
+        l.add(range("门窗", who + "车窗位置%", "Bodywork.WINDOW_TARGET_POSITION_SET",
+                0, 100, 50, new Runner() {
+                    public boolean run(int v) { return BydCar.windowPercent(area, v); }
+                }, new Reader() {
+                    public String read() {
+                        return BydCar.getLabel(BydCar.BODY, "getWindowOpenPercent", 1, area) + "%";
+                    }
+                }));
+    }
+
+    /** EV/HEV 回读：仪表显示模式（编码不一定等于写入常量，只作参考） */
+    private static String evLabel() {
+        int v = BydCar.energyModeState();
+        return v < 0 ? "读不到" : (v + "（仪表显示值）");
     }
 }

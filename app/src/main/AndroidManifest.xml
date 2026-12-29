@@ -62,6 +62,9 @@
     <uses-permission android:name="android.permission.BYDAUTO_GEARBOX_COMMON" />
     <uses-permission android:name="android.permission.BYDAUTO_GEARBOX_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_SPECIAL_GET" />
+    <!-- 小迪语音：底包（Di3.0 2511）的 TTS 广播接收器要求这个签名权限；
+         拿不到就用 root am broadcast（uid 0 直接放行），两条路都留着 -->
+    <uses-permission android:name="com.byd.autovoice.permission.tts" />
 
     <application
         android:label="@string/app_name"

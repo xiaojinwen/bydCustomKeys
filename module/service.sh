@@ -132,6 +132,8 @@ grant_byd() {
     for p in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
         pm grant "$PKG" "android.permission.$p" >/dev/null 2>&1
     done
+    # 小迪语音的签名权限：拿不到也没关系（TTS 会退回 root 发广播），授上就直接走本进程广播
+    pm grant "$PKG" "com.byd.autovoice.permission.tts" >/dev/null 2>&1
     # 个别系统把动态权限做成 appop，兜底再放一次
     cmd appops set "$PKG" android:write_settings allow >/dev/null 2>&1
 }

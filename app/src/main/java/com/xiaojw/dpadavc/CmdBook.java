@@ -25,10 +25,19 @@ public final class CmdBook {
     }
 
     public static synchronized List<Set> load(Context c) {
+        // 按文件 mtime 缓存：这个函数被 Compose 页面直接调用（指令列表/选择指令集/动作选择器），
+        // 以前每次重组都读一遍 json，滚动时白花 IO。
+        File f0 = fileOf(c);
+        long stamp = f0.exists() ? f0.lastModified() : 0L;
+        if (cache != null && stamp == cacheStamp) {
+            return cache;
+        }
         List<Set> out = new ArrayList<Set>();
         try {
             File f = fileOf(c);
             if (!f.exists()) {
+                cache = out;
+                cacheStamp = stamp;
                 return out;
             }
             String s = KeyConfig.readAll(f);
@@ -52,8 +61,13 @@ public final class CmdBook {
             }
         } catch (Throwable ignored) {
         }
+        cache = out;
+        cacheStamp = stamp;
         return out;
     }
+
+    private static List<Set> cache;
+    private static long cacheStamp = -1L;
 
     private static String strVal(String s, int from) {
         int c = s.indexOf(':', from);
@@ -101,6 +115,8 @@ public final class CmdBook {
             FileOutputStream fo = new FileOutputStream(f);
             fo.write(sb.toString().getBytes("UTF-8"));
             fo.close();
+            cache = null;       // 让下一次 load 重新读（mtime 也可能因精度不变）
+            cacheStamp = -1L;
         } catch (Throwable ignored) {
         }
     }

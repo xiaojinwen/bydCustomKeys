@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  把小迪语音的签名权限直接授给本模块（priv-app 允许清单）。
+
+  为什么需要：底包（Di3.0 13.1.22.2511250.1）的 TTS 入口是广播
+  com.byd.autovoice.MAP_TTS，接收器 com.byd.autovoice.broadreceiver.TTSReceiver
+  带 android:permission="com.byd.autovoice.permission.tts"，保护级别 signature|privileged。
+  进了这份清单，本模块（/system/priv-app 下的特权应用）就能直接持有该权限，
+  播报时只需一次普通 sendBroadcast（<1ms），不必每次 fork su + am broadcast（150~400ms CPU）。
+
+  拿不到也没关系：代码里有 root 常驻壳兜底，功能不丢，只是每次多 fork 一个 am。
+-->
+<permissions>
+    <privapp-permissions package="com.xiaojw.bydCustomKeys">
+        <permission name="com.byd.autovoice.permission.tts" />
+    </privapp-permissions>
+</permissions>

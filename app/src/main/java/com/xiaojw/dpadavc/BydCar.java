@@ -127,30 +127,80 @@ public final class BydCar {
      * 这里顶级类找不到就按模块依次翻内部类，都找不到才返回 def。
      */
     static int featId(String name, int def) {
+        Integer cached;
+        synchronized (FEAT_ID_CACHE) {
+            cached = FEAT_ID_CACHE.get(name);
+        }
+        if (cached != null) {
+            int v = cached.intValue();
+            return v == Integer.MIN_VALUE ? def : v;
+        }
+        int v = lookupFeatId(name);
+        synchronized (FEAT_ID_CACHE) {
+            FEAT_ID_CACHE.put(name, Integer.valueOf(v));
+        }
+        return v == Integer.MIN_VALUE ? def : v;
+    }
+
+    /** feature 常量名 -> id（含「没找到」的哨兵），避免每次写车控都反射一遍 */
+    private static final HashMap<String, Integer> FEAT_ID_CACHE = new HashMap<String, Integer>();
+    private static volatile Class<?>[] INNER_CACHE;
+
+    private static int lookupFeatId(String name) {
         int miss = Integer.MIN_VALUE;
         int v = constInt(FEATURE_IDS, miss, name);
         if (v != miss) {
             return v;
         }
-        String[] inners = {"Energy", "Charging", "Setting", "Bodywork", "Ac", "Light", "Power"};
-        for (String inner : inners) {
-            v = constInt(FEATURE_IDS + "$" + inner, miss, name);
+        // 内部类不再写死名单：BYDAutoFeatureIds 有 30+ 个 $Xxx 模块类，
+        // 写死七个的话别的域（Adas/Instrument/Engine…）的常量永远找不到。
+        for (Class<?> inner : innerFeatureClasses()) {
+            v = constInt(inner.getName(), miss, name);
             if (v != miss) {
                 return v;
             }
         }
-        return def;
+        return miss;
+    }
+
+    private static Class<?>[] innerFeatureClasses() {
+        Class<?>[] c = INNER_CACHE;
+        if (c != null) {
+            return c;
+        }
+        try {
+            c = Class.forName(FEATURE_IDS).getDeclaredClasses();
+        } catch (Throwable t) {
+            c = new Class<?>[0];
+        }
+        INNER_CACHE = c;
+        return c;
     }
 
     /** 按名字 + 参数个数找方法（兼容重载与形参类型差异） */
     private static Method find(Class<?> c, String name, int argc) {
-        for (Method m : c.getMethods()) {
-            if (m.getName().equals(name) && m.getParameterTypes().length == argc) {
-                return m;
+        String key = c.getName() + "#" + name + "/" + argc;
+        synchronized (METHOD_CACHE) {
+            if (METHOD_CACHE.containsKey(key)) {
+                return METHOD_CACHE.get(key);
             }
         }
-        return null;
+        Method hit = null;
+        for (Method m : c.getMethods()) {
+            if (m.getName().equals(name) && m.getParameterTypes().length == argc) {
+                hit = m;
+                break;
+            }
+        }
+        // 连「找不到」也缓存：键位的车里没有这个方法时，以前每次按键都要扫一遍 getMethods()
+        synchronized (METHOD_CACHE) {
+            METHOD_CACHE.put(key, hit);
+        }
+        return hit;
     }
+
+    /** 方法查找缓存（含 null 命中），键 = 类名#方法名/参数个数 */
+    private static final HashMap<String, Method> METHOD_CACHE = new HashMap<String, Method>();
 
     /**
      * 按候选方法名调用。argv 里只放 int / boolean，其余类型按 0 填充。
@@ -748,6 +798,55 @@ public final class BydCar {
     }
 
     /**
+     * EV / HEV 驱动模式（混动车型）。
+     *
+     * <p>SDK 枚举：{@code ENERGY_MODE_EV=1}、{@code ENERGY_MODE_FORCE_EV=2}、
+     * {@code ENERGY_MODE_HEV=3}（还有 FUEL=4 / KEEP=5，但 {@code setEnergyMode} 只收 1~3）。
+     * 方法内部会再做一次「对外常量 -> 总线取值」的重映射（2 与 3 对调），
+     * 所以这里**只传常量**，不要自己换算。
+     *
+     * <p>回读用 {@code getEnergyMode()}，它读的是「仪表显示模式」（ENERGY_MODE_INSTRUMENT），
+     * 编码不一定等于我们写进去的常量，所以只作为「有没有变化」的参考，语义以仪表为准。
+     */
+    static boolean energyMode(int mode) {
+        int v = Math.max(1, Math.min(3, mode));
+        Object dev = device(ENERGY);
+        if (dev == null) {
+            hintOnce();
+            return false;
+        }
+        Integer rc = invokeIntMethod(dev, "setEnergyMode", v);
+        boolean ok = rcOk(rc);
+        if (rc == null) {
+            // 老固件没有这个方法：退回 feature 写口
+            ok = feature(ENERGY, "ENERGY_MODE_SET", v);
+        }
+        Integer cur = callGetInt(ENERGY, "getEnergyMode");
+        DpadAvcService.logStatic("EV/HEV 模式 " + energyModeLabel(v) + "(" + v + ") -> "
+                + (ok ? "OK" : "失败") + (cur == null ? "" : "（回读 " + cur + "）"));
+        return ok;
+    }
+
+    /** 当前 EV/HEV 模式（读仪表显示值；读不到返回 -1） */
+    static int energyModeState() {
+        Integer v = callGetInt(ENERGY, "getEnergyMode");
+        return v == null ? -1 : v.intValue();
+    }
+
+    static String energyModeLabel(int v) {
+        if (v == 1) {
+            return "EV 纯电";
+        }
+        if (v == 2) {
+            return "强制 EV";
+        }
+        if (v == 3) {
+            return "HEV 混动";
+        }
+        return "模式 " + v;
+    }
+
+    /**
      * 当前保电状态：2 = 强制保电，1 = 智能保电，0 = 读不到 / 本车不支持。
      * 「切换保电」类指令靠它决定往哪边翻。
      */
@@ -867,6 +966,57 @@ public final class BydCar {
         int v = Math.max(0, Math.min(100, pct));
         boolean ok = callOk(BODY, new Object[]{Integer.valueOf(v)}, "setSunshadeState");
         DpadAvcService.logStatic("遮阳帘开度 " + v + "% -> " + (ok ? "OK" : "失败"));
+        return ok;
+    }
+
+    // ---------------- 车窗百分比（目标位置） ----------------
+    // 车窗**没有**百分比设备方法：setBodyWindowCtrlState 只收 0~5 离散档
+    // （1 全开 / 2 关 / 3 停 / 4 半开 / 5 透气）。
+    // 但 FeatureIds 里每个窗都有一个「目标位置」写口 BODYWORK_*_WINDOW_TARGET_POSITION_SET
+    // （CanFD 平台才给真实 id，非 CanFD 复用了一个无关常量），并且四个都在 BodyworkMap 白名单里。
+    // 所以百分比只能走 feature 直写，值域按 0~100 传，是否真按百分比动要上车实测。
+
+    /** 车窗目标位置 feature 名：1 主驾 / 2 副驾 / 3 左后 / 4 右后 */
+    private static String windowPosFeature(int area) {
+        switch (area) {
+            case 2:
+                return "BODYWORK_RF_WINDOW_TARGET_POSITION_SET";
+            case 3:
+                return "BODYWORK_LR_WINDOW_TARGET_POSITION_SET";
+            case 4:
+                return "BODYWORK_RR_WINDOW_TARGET_POSITION_SET";
+            default:
+                return "BODYWORK_LF_WINDOW_TARGET_POSITION_SET";
+        }
+    }
+
+    /** 这个窗支不支持「目标位置百分比」：常量存在 + 在本域白名单里 */
+    static boolean windowPercentSupported(int area) {
+        int id = featId(windowPosFeature(area), Integer.MIN_VALUE);
+        if (id == Integer.MIN_VALUE) {
+            return false;
+        }
+        Boolean ok = whitelisted(BODY, id);
+        return ok != null && ok.booleanValue();
+    }
+
+    /** 车窗开到指定百分比（0~100）；写的是 TARGET_POSITION_SET，写完回读实际开度 */
+    static boolean windowPercent(int area, int pct) {
+        int v = Math.max(0, Math.min(100, pct));
+        boolean ok = feature(BODY, windowPosFeature(area), v);
+        Integer cur = null;
+        Object dev = device(BODY);
+        if (dev != null) {
+            Method m = find(dev.getClass(), "getWindowOpenPercent", 1);
+            if (m != null) {
+                try {
+                    cur = Integer.valueOf(toInt(m.invoke(dev, Integer.valueOf(area))));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        DpadAvcService.logStatic("车窗" + area + " 目标位置 " + v + "% -> " + (ok ? "OK" : "失败")
+                + (cur == null ? "" : "（回读开度 " + cur + "%）"));
         return ok;
     }
 
@@ -1498,6 +1648,8 @@ public final class BydCar {
             {INSTRUMENT, "setBacklightModeState", 2, "仪表亮度模式"},
             {CHARGING, "setSocSaveSwitch", 1, "保电开关"},
             {ENERGY, "setOperationMode", 1, "运行模式"},
+            {ENERGY, "setEnergyMode", 1, "EV / HEV 切换"},
+            {ENERGY, "getEnergyMode", 0, "EV / HEV 回读"},
             {ADAS, "setHDCState", 1, "陡坡缓降"},
             {LIGHT, "setDayTimeLightState", 1, "日行灯"},
             {ENGINE, "setEngineVoiceSimulatorState", 1, "引擎模拟"},
@@ -1512,6 +1664,10 @@ public final class BydCar {
             {SETTING, "SET_CAR_CTRL_WINDOW"},
             {BODY, "BODYWORK_MOON_ROOF_OPEN_PERCENT_SET"},
             {BODY, "BODYWORK_SUNSHADE_PANEL_PERCENT_SET"},
+            {BODY, "BODYWORK_LF_WINDOW_TARGET_POSITION_SET"},
+            {BODY, "BODYWORK_RF_WINDOW_TARGET_POSITION_SET"},
+            {BODY, "BODYWORK_LR_WINDOW_TARGET_POSITION_SET"},
+            {BODY, "BODYWORK_RR_WINDOW_TARGET_POSITION_SET"},
             {SETTING, "SET_BACK_DOOR_OPEN_HEIGHT"},
             {SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_COLOR_SET"},
             {SETTING, "SET_INTERIOR_ATMOSPHERE_LAMP_BRIGHTNESS_SET"},

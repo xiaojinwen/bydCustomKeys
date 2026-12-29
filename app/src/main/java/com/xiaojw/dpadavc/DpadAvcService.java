@@ -65,6 +65,8 @@ public class DpadAvcService extends AccessibilityService {
     private volatile String fgPkg = "";
     private boolean beatStarted = false;
     private long lastKeyLog = 0;
+    /** 上次因为 WINDOWS_CHANGED 去查窗口列表的时间（300ms 节流用） */
+    private long lastWinProbe = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final KeyRouter router = new KeyRouter(this);
@@ -150,7 +152,12 @@ public class DpadAvcService extends AccessibilityService {
         int type = event.getEventType();
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             // 360 浮层弹出/收起常常只发窗口变化事件，不切前台 Activity：这里按实时窗口列表校正
-            if (!avcForeground) {
+            // 但窗口变化事件很密（弹窗/输入法都会触发），getWindows() 是跨进程调用，
+            // 加 300ms 节流，避免一连串事件把 binder 打满。
+            invalidateWindows();
+            long now = System.currentTimeMillis();
+            if (!avcForeground && now - lastWinProbe >= 300) {
+                lastWinProbe = now;
                 int st = avcWindowState();
                 if (st == 1) {
                     avcForeground = true;
@@ -247,11 +254,13 @@ public class DpadAvcService extends AccessibilityService {
         }
 
         boolean consumed = false;
+        long handleStart = System.nanoTime();
         try {
             consumed = router.handle(event);
         } catch (Throwable t) {
             log("router error: " + t);
         }
+        noteKeyCost((System.nanoTime() - handleStart) / 1000L);
 
         if (action == KeyEvent.ACTION_DOWN && repeat == 0) {
             long now = System.currentTimeMillis();
@@ -265,47 +274,18 @@ public class DpadAvcService extends AccessibilityService {
 
     /** @return 1=360/空调窗口在屏, 0=明确不在屏, -1=取不到窗口信息 */
     private int windowState(boolean ac) {
-        try {
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows == null || windows.isEmpty()) {
-                return -1;
-            }
-            int roots = 0;
-            for (AccessibilityWindowInfo w : windows) {
-                AccessibilityNodeInfo root = null;
-                try {
-                    root = w.getRoot();
-                } catch (Throwable ignored) {
-                }
-                if (root != null) {
-                    roots++;
-                    CharSequence pkg = root.getPackageName();
-                    boolean hit = pkg != null && (ac ? isAcPkg(pkg) : AVC_PKG.contentEquals(pkg));
-                    if (hit) {
-                        return 1;
-                    }
-                    if (ac && pkg != null && AVC_PKG.contentEquals(pkg)) {
-                        continue; // 360 影像窗口不参与空调标题兜底，免得把视角切换挤掉
-                    }
-                }
-                // 空调浮层有时挂在别的进程（launcher/SystemUI）下，包名对不上 → 用窗口标题兜底
-                if (ac && isAcTitle(w)) {
-                    return 1;
-                }
-            }
-            return roots > 0 ? 0 : -1;
-        } catch (Throwable t) {
-            Log.w(TAG, "getWindows failed: " + t);
-            return -1;
-        }
+        probeWindows();
+        return ac ? winAc : winAvc;
     }
 
     private int avcWindowState() {
-        return windowState(false);
+        probeWindows();
+        return winAvc;
     }
 
     boolean isAvcVisibleNow() {
-        if (avcWindowState() == 1) {
+        probeWindows();
+        if (winAvc == 1) {
             return true;
         }
         // 取不到窗口列表时，回退到窗口事件维护的状态（并集更保守，避免功能失效）
@@ -318,10 +298,78 @@ public class DpadAvcService extends AccessibilityService {
     }
 
     boolean isAcVisibleNow() {
-        if (windowState(true) == 1) {
+        probeWindows();
+        if (winAc == 1) {
             return true;
         }
         return acForeground;
+    }
+
+    // ---------------- 窗口探针（300ms 缓存） ----------------
+    // getWindows() 本身是跨进程调用，而且每个窗口还要 getRoot() 再取一次包名：
+    // 车机上常见 5~15 个窗口，一次探针就是十几个 binder 往返。
+    // 以前每次按键都会问 2~3 次（中间键/空调/360 判定），连按时这部分很扎眼。
+    // 现在一次探针同时算出「360 在屏」和「空调在屏」，并在 300ms 内复用结果。
+    private static final long WIN_TTL_MS = 300;
+    private volatile long winAt = 0;
+    private volatile int winAvc = -1;
+    private volatile int winAc = -1;
+
+    /** 窗口事件来了就作废缓存，保证事件路径拿到的是新鲜值 */
+    private void invalidateWindows() {
+        winAt = 0;
+    }
+
+    private void probeWindows() {
+        long now = System.currentTimeMillis();
+        if (winAvc >= 0 && now - winAt < WIN_TTL_MS) {
+            return;
+        }
+        winAt = now;
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null || windows.isEmpty()) {
+                winAvc = -1;
+                winAc = -1;
+                return;
+            }
+            int roots = 0;
+            boolean avcHit = false;
+            boolean acHit = false;
+            for (AccessibilityWindowInfo w : windows) {
+                CharSequence pkg = null;
+                AccessibilityNodeInfo root = null;
+                try {
+                    root = w.getRoot();
+                } catch (Throwable ignored) {
+                }
+                if (root != null) {
+                    roots++;
+                    try {
+                        pkg = root.getPackageName();
+                    } catch (Throwable ignored) {
+                    }
+                    if (pkg != null && AVC_PKG.contentEquals(pkg)) {
+                        avcHit = true;
+                        continue;   // 360 窗口不参与空调标题兜底，免得把视角切换挤掉
+                    }
+                    if (pkg != null && isAcPkg(pkg)) {
+                        acHit = true;
+                        continue;
+                    }
+                }
+                // 空调浮层有时挂在别的进程（launcher/SystemUI）下，包名对不上 → 用窗口标题兜底
+                if (!acHit && isAcTitle(w)) {
+                    acHit = true;
+                }
+            }
+            winAvc = avcHit ? 1 : (roots > 0 ? 0 : -1);
+            winAc = acHit ? 1 : (roots > 0 ? 0 : -1);
+        } catch (Throwable t) {
+            Log.w(TAG, "getWindows failed: " + t);
+            winAvc = -1;
+            winAc = -1;
+        }
     }
 
     @Override
@@ -343,6 +391,17 @@ public class DpadAvcService extends AccessibilityService {
     public void onDestroy() {
         log("service destroyed");
         sInst = null;
+        // 让已入队的日志落完再撤：先投递一个「关文件」任务，再 shutdown（队列会跑完为止）
+        try {
+            LOG_POOL.execute(new Runnable() {
+                @Override
+                public void run() {
+                    closeLogWriter();
+                }
+            });
+            LOG_POOL.shutdown();
+        } catch (Throwable ignored) {
+        }
         super.onDestroy();
     }
 
@@ -448,14 +507,87 @@ public class DpadAvcService extends AccessibilityService {
         return sInst != null;
     }
 
-    void log(String msg) {
+    // ---------------- 按键处理耗时统计（性能自证） ----------------
+    // 每 50 个按键事件打一行：平均/最大微秒。用户想确认「优化有没有用」时，
+    // 搜运行日志里的 "key perf" 就能看到真实数字，不用靠感觉。
+    private static long perfSumUs;
+    private static long perfMaxUs;
+    private static int perfCount;
+
+    private void noteKeyCost(long us) {
+        synchronized (DpadAvcService.class) {
+            perfSumUs += us;
+            if (us > perfMaxUs) {
+                perfMaxUs = us;
+            }
+            perfCount++;
+            if (perfCount >= 50) {
+                log("key perf: n=" + perfCount + " avg=" + (perfSumUs / perfCount / 1000.0)
+                        + "ms max=" + (perfMaxUs / 1000.0) + "ms");
+                perfSumUs = 0;
+                perfMaxUs = 0;
+                perfCount = 0;
+            }
+        }
+    }
+
+    /** 给「车机探针」报告用的按键耗时摘要 */
+    static String keyPerfSummary() {
+        synchronized (DpadAvcService.class) {
+            if (perfCount == 0) {
+                return "暂无按键样本（没按过键或刚重启）";
+            }
+            return "样本 " + perfCount + " 个，平均 " + (perfSumUs / perfCount / 1000.0)
+                    + "ms，最大 " + (perfMaxUs / 1000.0) + "ms";
+        }
+    }
+
+    /**
+     * 日志：Log.i 同步，落盘走单线程异步队列。
+     *
+     * <p>以前每行都 `new FileWriter(...).close()` —— 一次 open + write + close +
+     * `logFile.length()` stat，全在**按键回调线程**上。一次按键会打好几行（run / byd 调用 /
+     * 指令），车机 eMMC 上每次 1~3ms，连按就明显发木。现在写盘挪到单独线程，
+     * 复用一个 BufferedWriter（不再每次开关文件），调用方只入队，几微秒返回。
+     */
+    void log(final String msg) {
         Log.i(TAG, msg);
+        try {
+            LOG_POOL.execute(new Runnable() {
+                @Override
+                public void run() {
+                    writeLog(msg);
+                }
+            });
+        } catch (Throwable t) {
+            writeLog(msg);   // 线程池没了（关机中）就直接写，别丢日志
+        }
+    }
+
+    /** 单线程日志池：保证顺序，避免多线程抢同一个文件 */
+    private static final java.util.concurrent.ExecutorService LOG_POOL =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "dp-log");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    /** 只有日志线程碰它 */
+    private java.io.Writer logWriter;
+    private long logLines;
+
+    private void writeLog(String msg) {
         if (logFile == null) {
             logFile = new File(getFilesDir(), "dpadavc.log");
         }
         try {
-            // 轮转：超过 256KB 时保留后半段（最近上下文），不再整文件清空
-            if (logFile.length() > 262144) {
+            // 轮转：超过 256KB 时保留后半段（最近上下文），不再整文件清空。
+            // 每 64 行才 stat 一次长度，省掉每行的 syscall。
+            if (++logLines % 64 == 0 && logFile.length() > 262144) {
+                closeLogWriter();
                 byte[] keep = readTail(logFile, 131072);
                 FileWriter w = new FileWriter(logFile, false);
                 w.write("");
@@ -466,11 +598,25 @@ public class DpadAvcService extends AccessibilityService {
                     o.close();
                 }
             }
+            if (logWriter == null) {
+                logWriter = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                        new java.io.FileOutputStream(logFile, true), "UTF-8"), 8192);
+            }
             String ts = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date());
-            FileWriter w = new FileWriter(logFile, true);
-            w.write(ts + " " + msg + "\n");
-            w.close();
-        } catch (Throwable ignored) {
+            logWriter.write(ts + " " + msg + "\n");
+            logWriter.flush();
+        } catch (Throwable t) {
+            closeLogWriter();
+        }
+    }
+
+    private void closeLogWriter() {
+        if (logWriter != null) {
+            try {
+                logWriter.close();
+            } catch (Throwable ignored) {
+            }
+            logWriter = null;
         }
     }
 

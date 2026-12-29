@@ -390,6 +390,15 @@ public final class Cmd {
                 return ok;
             }
         }
+        // 车窗目标位置（百分比）：主驾/副驾/左后/右后车窗位置:50
+        if (h.endsWith("车窗位置")) {
+            int area = h.contains("主驾") ? 1 : h.contains("副驾") ? 2
+                    : h.contains("左后") ? 3 : h.contains("右后") ? 4 : 0;
+            if (area > 0) {
+                int pct = Math.max(0, Math.min(100, num(arg, 50)));
+                return BydCar.windowPercent(area, pct);
+            }
+        }
         // LED 屏（节目/节目组/LED亮度）、车外语音与车外音效、MQTT、车模、壁纸/聊天室这类
         // 都是迪粉桌面自己的生态（依赖它的 di_sp 提权服务和资源包），本模块不做，
         // 也不再假装「已知但不支持」——直接当未知指令，省得用户以为差一步就能用。
@@ -692,6 +701,19 @@ public final class Cmd {
         }
         if ("智能保电".equals(s)) {
             return switchSave(ctx, false);
+        }
+        // EV / HEV 驱动模式（混动车型）：SDK 常量 ENERGY_MODE_EV=1 / FORCE_EV=2 / HEV=3
+        if ("EV模式".equals(s) || "纯电模式".equals(s) || "EV".equals(s)) {
+            int v = BydCar.constInt(BydCar.ENERGY, 1, "ENERGY_MODE_EV");
+            return sayOk(ctx, BydCar.energyMode(v), "EV 纯电");
+        }
+        if ("强制EV".equals(s) || "强制纯电".equals(s)) {
+            int v = BydCar.constInt(BydCar.ENERGY, 2, "ENERGY_MODE_FORCE_EV");
+            return sayOk(ctx, BydCar.energyMode(v), "强制 EV");
+        }
+        if ("HEV模式".equals(s) || "混动模式".equals(s) || "HEV".equals(s)) {
+            int v = BydCar.constInt(BydCar.ENERGY, 3, "ENERGY_MODE_HEV");
+            return sayOk(ctx, BydCar.energyMode(v), "HEV 混动");
         }
         if ("切换保电".equals(s) || "保电切换".equals(s)) {
             // 读得到当前状态（2 强制 / 1 智能）就翻到另一边；读不到按「切强制」处理

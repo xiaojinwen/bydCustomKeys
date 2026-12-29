@@ -50,6 +50,8 @@ final class CarProbe {
         kv(sb, "self_ver", ver(ctx, ctx.getPackageName()));
         kv(sb, "tts_ver", ver(ctx, "com.byd.autovoice.tts"));
         kv(sb, "autovoice_ver", ver(ctx, "com.byd.autovoice"));
+        // 按键处理耗时：优化效果的客观指标（每 50 次汇总，见运行日志 "key perf"）
+        kv(sb, "key_perf", DpadAvcService.keyPerfSummary());
 
         sec(sb, "3. 语音引擎 dex 白名单（现场扫）");
         scanDex(ctx, sb);
